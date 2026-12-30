@@ -1,5 +1,5 @@
 //! Stand-ins for Claude Code and Codex, to try the accounts page without an account: build it, then copy it as `claude.exe` and
-//! `codex.exe` into a folder of the PATH (of a test account, not over the real ones).
+//! `codex.exe` into a folder of the PATH (of a test account, not over the real ones). As `winget.exe` it "installs" itself as the tool.
 //!
 //! `auth login` and `login` make a file in the home folder that means "signed in"; delete it to be signed out. The numbers are made up.
 
@@ -14,6 +14,18 @@ fn main() {
     let signed_in = mark.exists();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     match all.as_str() {
+        a if a.starts_with("install --id ") => {
+            let (package, name) = if a.contains("OpenAI.Codex") { ("OpenAI.Codex", "codex-x86_64-pc-windows-msvc.exe") } else { ("Anthropic.ClaudeCode", "claude.exe") };
+            println!("A stand-in for winget: {a}");
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            if std::env::var_os("FAKE_WINGET_FAILS").is_some() {
+                println!("made to fail");
+                std::process::exit(1);
+            }
+            let folder = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(r"Microsoft\WinGet\Packages").join(format!("{package}_stand-in"));
+            let done = std::fs::create_dir_all(&folder).and_then(|()| std::fs::copy(std::env::current_exe()?, folder.join(name)));
+            std::process::exit(i32::from(done.is_err()));
+        }
         "auth login" | "login" => {
             println!("A stand-in: signed in 3 seconds from now.");
             std::thread::sleep(std::time::Duration::from_secs(3));

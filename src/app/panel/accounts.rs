@@ -45,7 +45,7 @@ fn card(ui: &Ui, top: f32, tool: Tool, a: &Account, live: bool) -> Result<()> {
     ui.outline(Area(PAD, top, INNER, CARD), 10.0, p.border)?;
     let account = match tool {
         Tool::Claude => "Claude",
-        Tool::Codex => "ChatGPT",
+        Tool::Codex => "Codex (ChatGPT)",
     };
     ui.text(account, Area(left, top + 9.0, 160.0, 20.0), 13.5, true, Align::Left, p.text)?;
     let now = now();
@@ -55,7 +55,7 @@ fn card(ui: &Ui, top: f32, tool: Tool, a: &Account, live: bool) -> Result<()> {
         ui.text(plan, Area(x, top + 10.0, 90.0, 19.0), 12.0, false, Align::Left, p.second)?;
     }
     let say = |text: &str| ui.paragraph(text, Area(left, top + 34.0, right - left, CARD - 70.0), 12.0, p.second).map(drop);
-    let button = |text: &str, main: bool, hit: Hit| ui.button(right, top + CARD - 36.0, text, main, hit);
+    let button = |text: &str, main: bool, hit: Hit| ui.button(right, top + CARD - 36.0, text, main, hit).map(drop);
     let name = tool.name();
 
     // Limits that are known are shown, also when they come from the tool's own note and nobody is asked.
@@ -70,17 +70,29 @@ fn card(ui: &Ui, top: f32, tool: Tool, a: &Account, live: bool) -> Result<()> {
             window(ui, Area(left, top + 36.0 + i as f32 * 37.0, right - left, 34.0), limit)?;
         }
         let y = top + CARD - 23.0;
+        ui.text(if a.asking { l.t("Looking...") } else { &as_of }, Area(left, y, right - left, 16.0), 11.0, false, Align::Left, p.third)?;
         return match a.state {
-            State::SignedOut => ui.button(right, y - 9.0, l.t("Sign in"), true, Hit::SignIn(tool)),
-            _ => ui.text(if a.asking { l.t("Looking...") } else { &as_of }, Area(left, y, right - left, 16.0), 11.0, false, Align::Left, p.third),
+            State::SignedOut => ui.button(right, y - 9.0, l.t("Sign in"), true, Hit::SignIn(tool)).map(drop),
+            State::Missing if a.installer => ui.button(right, y - 9.0, l.t("Install and sign in"), true, Hit::Install(tool)).map(drop),
+            _ => Ok(()),
         };
     }
     match a.state {
         State::Unknown => say(l.t("Looking...")),
+        State::Missing if a.installer => {
+            say(&if a.not_installed {
+                l.with("{} was not installed. Try again, or get it from its website.", name)
+            } else {
+                l.with("{} does the sign-in and is not on this PC yet. One click installs it, and then your browser opens.", name)
+            })?;
+            let left = ui.button(right, top + CARD - 36.0, l.t("Install and sign in"), true, Hit::Install(tool))?;
+            ui.button(left - 8.0, top + CARD - 36.0, l.t("Website"), false, Hit::Site(tool)).map(drop)
+        }
         State::Missing => {
             say(&l.with("{} is not on this PC. It signs you in and knows your limits.", name))?;
-            button(&l.with("Get {}", name), true, Hit::Get(tool))
+            button(&l.with("Get {}", name), true, Hit::Site(tool))
         }
+        State::Installing => say(&l.with("{} is being installed in the window that opened. The sign-in comes next.", name)),
         State::SignedOut => {
             say(&l.with("Not signed in. {} opens a window, and then your browser.", name))?;
             button(l.t("Sign in"), true, Hit::SignIn(tool))

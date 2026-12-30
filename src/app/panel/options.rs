@@ -51,7 +51,7 @@ pub fn draw(ui: &Ui, page: &Page) -> Result<()> {
         };
         ui.text(name, Area(PAD, y, INNER - beside, ROW), 12.5, false, Align::Left, p.text)?;
         match value {
-            Value::Text(t) => ui.button(RIGHT, y + (ROW - 26.0) / 2.0, &t, false, Hit::Choice(choice))?,
+            Value::Text(t) => ui.button(RIGHT, y + (ROW - 26.0) / 2.0, &t, false, Hit::Choice(choice)).map(drop)?,
             Value::Switch(on) => ui.toggle(RIGHT, y + (ROW - 18.0) / 2.0, on, Hit::Choice(choice))?,
         }
         if i > 0 {

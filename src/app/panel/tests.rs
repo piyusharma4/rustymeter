@@ -70,9 +70,9 @@ fn every_part_of_every_page_is_inside_the_panel_in_every_language() {
     for (lang, code, _) in Lang::ALL {
         for tab in 0..4 {
             for (no_room, make_room) in [(false, false), (true, false), (true, true)] {
-                let states = [Is::Missing, Is::SignedOut, Is::SigningIn, Is::Key, Is::SignedIn, Is::Unknown];
-                for state in states.into_iter().take(if tab == ACCOUNTS { 6 } else { 1 }) {
-                    let mut g = Given { no_room, lang, accounts: [busy.clone(), Account { state, here: true, ..Default::default() }], ..Default::default() };
+                let states = [Is::Missing, Is::Installing, Is::SignedOut, Is::SigningIn, Is::Key, Is::SignedIn, Is::Unknown];
+                for state in states.into_iter().take(if tab == ACCOUNTS { 7 } else { 1 }) {
+                    let mut g = Given { no_room, lang, accounts: [busy.clone(), Account { state, here: true, installer: true, ..Default::default() }], ..Default::default() };
                     (0..20).for_each(|i| _ = g.settings.add_shortcut(&format!("C:\\tool {i}.exe")));
                     for (a, hit) in parts(&State { tab, make_room, ..Default::default() }, &g) {
                         assert!(a.0 >= 0.0 && a.1 >= 0.0 && a.0 + a.2 <= WIDTH && a.1 + a.3 <= HEIGHT, "{code} {tab} {state:?} {hit:?} {a:?}");
@@ -129,7 +129,8 @@ fn an_account_offers_the_one_step_that_comes_next() {
         parts(&State { tab: ACCOUNTS, ..Default::default() }, &g).into_iter().map(|p| p.1).filter(|h| !matches!(h, Hit::Tab(_))).collect::<Vec<_>>()
     };
     let limits = || Some(Limits { at: now(), list: vec![Limit { minutes: 300, used: 5.0, resets_at: None }], plan: None });
-    assert_eq!(shown(Is::Missing, false, false, None), [Hit::Get(Tool::Claude)]);
+    assert_eq!(shown(Is::Missing, false, false, None), [Hit::Site(Tool::Claude)], "without winget only its website");
+    assert_eq!(shown(Is::Installing, false, false, None), []);
     assert_eq!(shown(Is::SignedOut, false, false, None), [Hit::SignIn(Tool::Claude)]);
     assert_eq!(shown(Is::SigningIn, false, false, None), []);
     assert_eq!(shown(Is::Key, true, false, None), []);
@@ -137,6 +138,15 @@ fn an_account_offers_the_one_step_that_comes_next() {
     assert_eq!(shown(Is::SignedIn, true, true, None), [Hit::Again(Tool::Claude)]);
     assert_eq!(shown(Is::SignedIn, true, false, limits()), [Hit::Live(Tool::Claude)]);
     assert_eq!(shown(Is::SignedOut, true, false, limits()), [Hit::SignIn(Tool::Claude)]);
+}
+
+#[test]
+fn a_tool_that_is_not_here_is_one_click_away_from_signing_in() {
+    for not_installed in [false, true] {
+        let g = Given { accounts: [Account::default(), Account { state: Is::Missing, installer: true, not_installed, ..Default::default() }], ..Default::default() };
+        let all = parts(&State { tab: ACCOUNTS, ..Default::default() }, &g);
+        assert!(has(&all, Hit::Install(Tool::Codex)) && has(&all, Hit::Site(Tool::Codex)));
+    }
 }
 
 #[test]

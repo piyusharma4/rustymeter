@@ -5,18 +5,24 @@
 //! | What for | Command | Goes online |
 //! |---|---|---|
 //! | Signed in? | `claude auth status`, `codex login status` | no |
+//! | Install the tool, on your click | `winget install`, in a window of its own | yes, Windows' package manager |
 //! | Sign in, on your click | `claude auth login`, `codex login`, in a window of their own | yes, the tool |
 //! | The limits, once you turned them on | `claude -p /usage`, `codex app-server` with `account/rateLimits/read` | yes, the tool |
+//!
+//! `winget` is part of Windows 11. It checks what it downloads, and it asks you itself where something is to be agreed to. The makers'
+//! own install scripts are not run from here: a program that feeds a downloaded script to PowerShell looks like malware, and should.
 //!
 //! Neither of the last two asks a model anything, so they use no tokens.
 //!
 //! Asking Claude Code through `/usage` and reading its own note of the answer is how Brimsy does it, another add-on (MIT, see
 //! THIRD-PARTY-NOTICES.md); the code here is this program's own.
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -27,7 +33,9 @@ use rustymeter::limits::{Limits, from_claude_notes, from_codex_server, plan};
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::*;
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+use windows::core::{PCWSTR, w};
 
 pub const TOOLS: [Tool; 2] = [Tool::Claude, Tool::Codex];
 
@@ -44,6 +52,8 @@ pub enum State {
     Unknown,
     /// The program is not here.
     Missing,
+    /// Its installer's window is open. The sign-in comes after it.
+    Installing,
     SignedOut,
     /// The tool's own window is open for it.
     SigningIn,
@@ -56,6 +66,10 @@ pub enum State {
 pub struct Account {
     /// The program is on this PC.
     pub here: bool,
+    /// It can be installed from here.
+    pub installer: bool,
+    /// It was tried, and the program is still not here.
+    pub not_installed: bool,
     pub state: State,
     pub limits: Option<Limits>,
     /// The last try to get the limits gave none.
@@ -77,6 +91,10 @@ pub enum Ask {
     Look,
     /// Ask for the limits now, whatever their age.
     Again(Tool),
+    /// Install the tool, then sign in.
+    Install(Tool),
+    /// The installer's window is closed.
+    InstallOver(Tool),
     SignIn(Tool),
     /// The tool's sign-in window is closed.
     SignInOver(Tool),
@@ -100,7 +118,10 @@ pub fn start(tell: impl Fn([Account; 2]) + Send + 'static) -> Sender<Ask> {
     std::thread::spawn(move || {
         let mut a: [Account; 2] = Default::default();
         let mut told = a.clone();
-        let find = |a: &mut [Account; 2]| TOOLS.into_iter().for_each(|t| a[t as usize].here = program(t).is_some());
+        let find = |a: &mut [Account; 2]| {
+            let installer = winget().is_some();
+            TOOLS.into_iter().for_each(|t| (a[t as usize].here, a[t as usize].installer) = (program(t).is_some(), installer));
+        };
         find(&mut a);
         let mut notes: Option<SystemTime> = None;
         let mut last = [None::<Instant>; 2];
@@ -122,7 +143,7 @@ pub fn start(tell: impl Fn([Account; 2]) + Send + 'static) -> Sender<Ask> {
                 Ok(Ask::Look) => {
                     find(&mut a);
                     for (i, tool) in TOOLS.into_iter().enumerate() {
-                        if a[i].state != State::SigningIn {
+                        if !matches!(a[i].state, State::SigningIn | State::Installing) {
                             a[i].state = state(tool, &mut a[i].limits);
                         }
                         // An old answer is asked for again in the next turn.
@@ -132,14 +153,26 @@ pub fn start(tell: impl Fn([Account; 2]) + Send + 'static) -> Sender<Ask> {
                     }
                 }
                 Ok(Ask::Again(tool)) => last[tool as usize] = None,
+                Ok(Ask::Install(tool)) => {
+                    if let Some(order) = install(tool)
+                        && in_a_window(order, &again, Ask::InstallOver(tool))
+                    {
+                        (a[tool as usize].state, a[tool as usize].not_installed) = (State::Installing, false);
+                    }
+                }
+                Ok(Ask::InstallOver(tool)) => {
+                    find(&mut a);
+                    let one = &mut a[tool as usize];
+                    one.not_installed = !one.here;
+                    // (somebody who uses the maker's desktop app can be signed in already)
+                    one.state = state(tool, &mut one.limits);
+                    if one.state == State::SignedOut && sign_in(tool, &again) {
+                        one.state = State::SigningIn;
+                    }
+                }
                 Ok(Ask::SignIn(tool)) => {
-                    if let Some(mut window) = program(tool).and_then(|p| Command::new(p).args(sign_in(tool)).creation_flags(CREATE_NEW_CONSOLE.0).spawn().ok()) {
+                    if sign_in(tool, &again) {
                         a[tool as usize].state = State::SigningIn;
-                        let over = again.clone();
-                        std::thread::spawn(move || {
-                            let _ = window.wait();
-                            let _ = over.send(Ask::SignInOver(tool));
-                        });
                     }
                 }
                 Ok(Ask::SignInOver(tool)) => {
@@ -155,25 +188,83 @@ pub fn start(tell: impl Fn([Account; 2]) + Send + 'static) -> Sender<Ask> {
     ask
 }
 
-const fn sign_in(tool: Tool) -> &'static [&'static str] {
-    match tool {
+/// Runs a program in a console window of its own and tells `then` when it is closed.
+fn in_a_window(mut order: Command, tell: &Sender<Ask>, then: Ask) -> bool {
+    let Ok(mut window) = order.creation_flags(CREATE_NEW_CONSOLE.0).spawn() else { return false };
+    let tell = tell.clone();
+    std::thread::spawn(move || {
+        let _ = window.wait();
+        let _ = tell.send(then);
+    });
+    true
+}
+
+fn sign_in(tool: Tool, tell: &Sender<Ask>) -> bool {
+    let args: &[&str] = match tool {
         Tool::Claude => &["auth", "login"],
         Tool::Codex => &["login"],
+    };
+    let Some(program) = program(tool) else { return false };
+    let mut order = Command::new(program);
+    order.args(args);
+    in_a_window(order, tell, Ask::SignInOver(tool))
+}
+
+/// The tools' names in Windows' package manager. Both makers publish them there themselves.
+const fn package(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Claude => "Anthropic.ClaudeCode",
+        Tool::Codex => "OpenAI.Codex",
     }
 }
 
-/// The tool's program, from the folders it is usually in. Never from the current folder, and not from the folder of Store apps:
-/// what is called `claude.exe` there is the chat app.
+fn winget() -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\winget.exe");
+    // (an alias of a Store app is no usual file, so only whether it is there is asked)
+    std::fs::symlink_metadata(&path).is_ok().then_some(path)
+}
+
+/// `winget install`. After an error the window waits for a key, so that it can be read.
+fn install(tool: Tool) -> Option<Command> {
+    let mut order = Command::new("cmd.exe");
+    order.args(["/d", "/c"]).raw_arg(format!("\"\"{}\" install --id {} --exact --source winget || pause\"", winget()?.display(), package(tool)));
+    Some(order)
+}
+
+/// The tool's program, from the folders its installers use and those of the PATH. Never from the current folder, and not from the
+/// folder of Store apps: what is called `claude.exe` there is the chat app.
 pub fn program(tool: Tool) -> Option<PathBuf> {
-    let name = match tool {
-        Tool::Claude => "claude",
-        Tool::Codex => "codex",
-    };
     let of = |variable: &str, rest: &str| Some(PathBuf::from(std::env::var_os(variable)?).join(rest));
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let (name, own) = match tool {
+        Tool::Claude => ("claude", of("USERPROFILE", r".local\bin")),
+        Tool::Codex => ("codex", of("LOCALAPPDATA", r"Programs\OpenAI\Codex\bin")),
+    };
+    // This program's own PATH is from when it was started. A tool installed since then is only in the registry's.
+    let path = [std::env::var_os("PATH").unwrap_or_default(), registry_path(HKEY_CURRENT_USER, w!("Environment")), registry_path(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"))];
     let store = |d: &PathBuf| d.to_string_lossy().trim_end_matches('\\').to_lowercase().ends_with(r"\microsoft\windowsapps");
-    let folders = std::env::split_paths(&path).chain(of("USERPROFILE", r".local\bin")).chain(of("APPDATA", "npm")).filter(|d| d.is_absolute() && !store(d));
-    folders.flat_map(|d| [d.join(format!("{name}.exe")), d.join(format!("{name}.cmd"))]).find(|p| p.is_file())
+    let folders = path.iter().flat_map(std::env::split_paths).chain(own).chain(of("APPDATA", "npm")).chain(of("LOCALAPPDATA", r"Microsoft\WinGet\Links"));
+    let found = folders.filter(|d| d.is_absolute() && !store(d)).flat_map(|d| [d.join(format!("{name}.exe")), d.join(format!("{name}.cmd"))]).find(|p| p.is_file());
+    found.or_else(|| in_package(&of("LOCALAPPDATA", r"Microsoft\WinGet\Packages")?, package(tool), name))
+}
+
+/// Where Windows allows no links, winget leaves a program in its package's folder, under the name it was published with.
+fn in_package(packages: &Path, package: &str, name: &str) -> Option<PathBuf> {
+    let files = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect::<Vec<_>>();
+    let folder = files(packages).into_iter().find(|(n, _)| n.strip_prefix(package).is_some_and(|rest| rest.starts_with('_')))?.1;
+    // `codex.exe` or `codex-x86_64-pc-windows-msvc.exe`, but not the helpers beside it
+    files(&folder).into_iter().find(|(n, _)| n.strip_suffix(".exe").is_some_and(|n| n == name || (n.starts_with(name) && n.ends_with("-pc-windows-msvc")))).map(|f| f.1)
+}
+
+/// A PATH as it stands in the registry, with its variables filled in.
+fn registry_path(root: HKEY, key: PCWSTR) -> OsString {
+    let mut text = vec![0u16; 32 * 1024];
+    let mut size = size_of_val(&text[..]) as u32;
+    let read = unsafe { RegGetValueW(root, key, w!("Path"), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size)) };
+    if read.is_err() {
+        return OsString::new();
+    }
+    let end = text.iter().position(|u| *u == 0).unwrap_or(0);
+    OsString::from_wide(&text[..end])
 }
 
 /// Who is signed in, as the tool says. Of Claude Code's answer only the way and the plan are read, not the address in it.
@@ -385,6 +476,32 @@ mod tests {
         assert!(said.contains("one") && said.contains("two"), "{said}");
         assert_eq!(run.end(), Some(false));
         assert!(Running::start(&mut Command::new(r"C:\there is\no such.exe")).is_none());
+    }
+
+    #[test]
+    fn a_program_that_winget_could_not_link_is_found_in_its_package() {
+        let all = tempfile::tempdir().unwrap();
+        let put = |file: &str| {
+            let path = all.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        put(r"OpenAI.CodexOther_Source\codex.exe");
+        assert_eq!(in_package(all.path(), "OpenAI.Codex", "codex"), None);
+        put(r"OpenAI.Codex_Source_8wek\codex-command-runner.exe");
+        put(r"OpenAI.Codex_Source_8wek\codex-windows-sandbox-setup.exe");
+        assert_eq!(in_package(all.path(), "OpenAI.Codex", "codex"), None);
+        put(r"OpenAI.Codex_Source_8wek\codex-x86_64-pc-windows-msvc.exe");
+        assert!(in_package(all.path(), "OpenAI.Codex", "codex").unwrap().ends_with("codex-x86_64-pc-windows-msvc.exe"));
+        put(r"Anthropic.ClaudeCode_S\claude.exe");
+        assert!(in_package(all.path(), "Anthropic.ClaudeCode", "claude").is_some());
+    }
+
+    #[test]
+    fn the_registrys_path_has_its_variables_filled_in() {
+        let path = registry_path(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"));
+        assert!(!path.is_empty() && !path.to_string_lossy().contains('%'), "{path:?}");
+        assert!(registry_path(HKEY_CURRENT_USER, w!("no such key")).is_empty());
     }
 
     #[test]

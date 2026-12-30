@@ -314,13 +314,16 @@ impl App {
 
     fn new_accounts(&mut self) {
         let Some(news) = NEWS.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return };
-        let signed_in = (0..2).any(|i| self.accounts[i].state == accounts::State::SigningIn && news[i].state == accounts::State::SignedIn);
+        let done = (0..2).any(|i| {
+            let window = matches!(self.accounts[i].state, accounts::State::SigningIn | accounts::State::Installing);
+            window && !matches!(news[i].state, accounts::State::SigningIn | accounts::State::Installing)
+        });
         self.accounts = news;
         self.join_codex();
         self.place_capsule();
         self.paint_panel();
         // The tool's window took the panel's place. Now that it is done, the panel shows what comes next.
-        if signed_in {
+        if done {
             self.open_page(panel::ACCOUNTS);
         }
     }
@@ -709,7 +712,8 @@ fn press(hit: Hit) {
             a.state.make_room = false;
             a.change(|s| s.no_room = NoRoom::Above);
         })),
-        Hit::Get(tool) => quick::open(quick::home(tool)),
+        Hit::Install(tool) => drop(with(|a| a.ask.send(accounts::Ask::Install(tool)))),
+        Hit::Site(tool) => quick::open(quick::home(tool)),
         Hit::SignIn(tool) => drop(with(|a| a.ask.send(accounts::Ask::SignIn(tool)))),
         Hit::Again(tool) => drop(with(|a| a.ask.send(accounts::Ask::Again(tool)))),
         Hit::Live(tool) => drop(with(|a| a.set_live(tool, !panel::accounts::live(&a.settings, tool)))),

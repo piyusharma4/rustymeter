@@ -101,8 +101,8 @@ impl<'a> Ui<'a> {
         Ok(())
     }
 
-    /// A button whose right edge is at `right`. The first of a page is filled with the accent.
-    pub fn button(&self, right: f32, y: f32, text: &str, main: bool, hit: Hit) -> Result<()> {
+    /// A button whose right edge is at `right`. The first of a page is filled with the accent. Where it begins comes back.
+    pub fn button(&self, right: f32, y: f32, text: &str, main: bool, hit: Hit) -> Result<f32> {
         let p = self.p();
         let a = Area(right - self.width(text, 12.0, true) - 24.0, y, self.width(text, 12.0, true) + 24.0, 26.0);
         self.fill(a, 6.0, if main { p.accent } else { p.card })?;
@@ -110,7 +110,8 @@ impl<'a> Ui<'a> {
             self.outline(a, 6.0, p.border)?;
         }
         self.press(a, 6.0, hit)?;
-        self.text(text, a, 12.0, main, Align::Center, if main { p.accent_text } else { p.text })
+        self.text(text, a, 12.0, main, Align::Center, if main { p.accent_text } else { p.text })?;
+        Ok(a.0)
     }
 
     pub fn toggle(&self, right: f32, y: f32, on: bool, hit: Hit) -> Result<()> {

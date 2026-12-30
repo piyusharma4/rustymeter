@@ -54,7 +54,9 @@ pub enum Hit {
     MakeRoom(bool),
     /// Put the capsule above the Dock.
     Above,
-    Get(Tool),
+    /// Install a tool, or its website where that cannot be done from here.
+    Install(Tool),
+    Site(Tool),
     SignIn(Tool),
     Live(Tool),
     Again(Tool),
@@ -162,7 +164,7 @@ fn make_room(ui: &Ui) -> Result<()> {
         y += ui.paragraph(tip, Area(PAD + 16.0, y, INNER - 16.0, 40.0), 12.5, p.text)? + 7.0;
     }
     ui.paragraph(l.t("Or unpin an app you seldom use."), Area(PAD, y + 3.0, INNER, 40.0), 12.0, p.second)?;
-    ui.button(RIGHT, HEIGHT - 42.0, l.t("Show it above the Dock instead"), false, Hit::Above)
+    ui.button(RIGHT, HEIGHT - 42.0, l.t("Show it above the Dock instead"), false, Hit::Above).map(drop)
 }
 
 /// A line that says what a page needs to say when it is empty, in the middle.
