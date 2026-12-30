@@ -29,7 +29,11 @@ rustymeter is not made or endorsed by any of the tools' makers.
 
 Version 0.3.0 is not released yet. It was built and tried on Linux, with the Windows program running in Wine beside stand-ins for the
 Dock, the tools and Windows' package manager. 0.1.0 and 0.2.0 ran on one real Windows PC; what was wrong there (no room in the Dock, no
-sign-in without the tools) is fixed since. **0.3.0 has not run on a real Windows PC or with a real account yet.**
+sign-in without the tools) is fixed since. **0.3.0 has not been checked beside the real Dock or with a real account yet.**
+
+**"Windows protected your PC".** Windows shows this for a program that few people have and that no known publisher signed, and rustymeter is not
+signed yet. A release ZIP is built here on GitHub from the tagged source. To go on, choose *More info*, then *Run anyway*. If you would rather
+not, [build it yourself](#build).
 
 ## Signing in
 
