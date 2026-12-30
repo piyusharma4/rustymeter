@@ -1,0 +1,73 @@
+# How rustymeter works
+
+In plain words, for anyone who wants to change it or explain it.
+
+## The way of one number
+
+1. You ask Claude Code something. It writes a line of JSON into `~/.claude/projects/<project>/<session>.jsonl` with the model's name
+   and how many tokens went in and out.
+2. [`scan.rs`](../src/scan.rs) looks at the folders every 15 seconds. A file that grew is read from where the last reading stopped.
+3. [`claude.rs`](../src/claude.rs) takes the counts out of the line. [`codex.rs`](../src/codex.rs) does the same for Codex.
+4. The same file throws out repeats, so each request counts once.
+5. [`price.rs`](../src/price.rs) turns tokens into dollars with the table in `prices.json`.
+6. [`report.rs`](../src/report.rs) adds up by day, project and model.
+7. The capsule shows today's sum.
+
+## What a request costs
+
+There are five kinds of token, and each has its own price:
+
+| Kind | What it is | Price for Claude Opus 5.6, per million |
+|---|---|---|
+| Input | New text the model reads | $4 |
+| Cache write, 5 minutes | Text it reads and keeps for the next request | $5 |
+| Cache write, 1 hour | The same, kept longer | $8 |
+| Cache read | Text it kept from before | $0.20 |
+| Output | What it writes | $20 |
+
+A coding tool sends the whole conversation again with each request. Nearly all of that is a cache read, at a twentieth of the input
+price here. So a count of tokens alone says little about cost: 40 million tokens can cost less than 5 million.
+
+Three things change a price: fast mode, a very long prompt with some models, and US-only processing at Anthropic (1.1 times).
+
+## Why repeats are the hard part
+
+Adding up all lines gives a number that is far too high:
+
+- **One answer is several lines.** Thinking, text and each tool call get a line, all with the counts of the whole request. The first
+  ones can have fewer output tokens, because the answer was not finished. So the line with the most tokens is kept.
+- **Resumed sessions copy old lines** into the new file.
+- **Side questions copy the conversation** they were asked in, under a new request id.
+- **Codex forks copy their parent's counts**, sometimes with new times.
+
+Claude Code gives each request a message id and a request id. Two lines with the same pair are the same request, whatever file they are
+in. For the other cases, read the comments in `claude::without_replays` and `codex::copied`.
+
+## The windows
+
+- **Two threads.** One owns the windows. The other reads the logs and sends a message when the numbers changed. A slow disk never
+  freezes the capsule.
+- **Finding the Dock.** rustyfiles does not say where its Dock is. [`dock.rs`](../src/app/dock.rs) goes through all windows and picks
+  those of `rustyfiles.exe` that are low, rounded and at the edge of the screen. The one furthest right has the clock. Windows then
+  tells the program when they move, show or hide.
+- **Drawing.** [`canvas.rs`](../src/app/canvas.rs) draws into a bitmap in memory with Direct2D and gives it to Windows with its
+  transparency (a "layered window"). It draws only when something changed.
+- **The look.** rustyfiles writes `look.json` for add-ons. [`look.rs`](../src/app/look.rs) checks its time once a second and reads it
+  again after a change.
+- **One copy.** A second start finds the first one's window and tells it to open the panel. A start from another folder is an update:
+  the old copy is asked to close first.
+
+## Choices, and why
+
+- **An unknown model has no cost.** A guess from a model with a similar name looks right and can be five times off.
+- **Prices are built in.** Fetching them would need the network, and "no network" is a promise that is easy to check in the source.
+- **A layered window instead of HyperGlass.** It has no graphics device that can get lost, and it can be tried in Wine. HyperGlass
+  is the next step for the look.
+- **Ids are kept as numbers.** They are only compared. A 64-bit hash is enough: with a million requests, the chance that any two get
+  the same number is about 1 in 37 million.
+
+## A bug worth telling
+
+The first version never ended after Quit. The windows were gone, but the process ran on at full speed. The app was stored in a
+thread-local variable, which Rust drops at the end of the thread, when Windows is already taking the process down. Releasing Direct2D
+at that moment hung. The fix is to drop the app right after the message loop (`run` in [`mod.rs`](../src/app/mod.rs)).
