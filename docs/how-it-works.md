@@ -45,22 +45,43 @@ in. For the other cases, read the comments in `claude::without_replays` and `cod
 
 ## The windows
 
-- **Two threads.** One owns the windows. The other reads the logs and sends a message when the numbers changed. A slow disk never
-  freezes the capsule.
+- **Three threads.** One owns the windows. One reads the logs, one talks to Claude Code and Codex, and both send a message when something
+  changed. A slow disk or a slow answer never freezes the capsule.
 - **Finding the Dock.** rustyfiles does not say where its Dock is. [`dock.rs`](../src/app/dock.rs) goes through all windows and picks
   those of `rustyfiles.exe` that are low, rounded and at the edge of the screen. The one furthest right has the clock. Windows then
   tells the program when they move, show or hide.
+- **Fitting in.** [`capsule.rs`](../src/app/capsule.rs) says how wide each of its four sizes is, and `Dock::place` tries them from the largest
+  on: first by the clock, then by Start. A bare sign comes last, because a number by Start is worth more. If nothing fits, the program
+  shows an icon in the tray. The capsule always lies below the Dock's own icons, so when they grow under the pointer they pass over it.
 - **Drawing.** [`canvas.rs`](../src/app/canvas.rs) draws into a bitmap in memory with Direct2D and gives it to Windows with its
   transparency (a "layered window"). It draws only when something changed.
+- **The panel.** Each page in [`panel/`](../src/app/panel/mod.rs) draws itself and notes each part that can be pressed while it draws it. A click only
+  looks up what was noted, so the picture and the clicks cannot disagree.
 - **The look.** rustyfiles writes `look.json` for add-ons. [`look.rs`](../src/app/look.rs) checks its time once a second and reads it
   again after a change.
 - **One copy.** A second start finds the first one's window and tells it to open the panel. A start from another folder is an update:
   the old copy is asked to close first.
 
+## The plan's limits
+
+How much of a plan is used is known only to Anthropic and OpenAI. The straight way would be to take the tool's stored token and ask their
+servers. Anthropic forbids that to other programs, and a token is as good as a password. So [`accounts.rs`](../src/app/accounts.rs) asks the
+tools, which are allowed to know:
+
+- Claude Code has a command `/usage`. Run without a window, it asks Anthropic and notes the answer in `.claude.json`. rustymeter reads the
+  note, and nothing else of that file.
+- Codex has an "app server" for other programs: they write a line of JSON to it and get a line back. OpenAI documents it, and
+  `account/rateLimits/read` is one of its questions. Codex also writes its limits into its logs beside the token counts.
+
+A program that hangs is stopped after 30 seconds, together with everything it started (a Windows "job object" does that).
+
 ## Choices, and why
 
 - **An unknown model has no cost.** A guess from a model with a similar name looks right and can be five times off.
-- **Prices are built in.** Fetching them would need the network, and "no network" is a promise that is easy to check in the source.
+- **Prices are built in.** Fetching them would need the network, and "opens no connection itself" is a promise that is easy to check in
+  the source.
+- **Live limits are off at first.** The tools go online for them, so that is your decision.
+- **A shortcut opens a path or an https address and nothing else.** Other kinds of address can start programs with arguments.
 - **A layered window instead of HyperGlass.** It has no graphics device that can get lost, and it can be tried in Wine. HyperGlass
   is the next step for the look.
 - **Ids are kept as numbers.** They are only compared. A 64-bit hash is enough: with a million requests, the chance that any two get

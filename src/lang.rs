@@ -41,19 +41,27 @@ impl Lang {
         self.t(english).replacen("{}", value, 1)
     }
 
-    /// `Wed 30 Dec`.
-    pub fn day(self, d: chrono::NaiveDate) -> String {
-        use chrono::Datelike;
-        let (days, months) = match self {
+    /// `Wed`.
+    pub fn weekday(self, d: chrono::NaiveDate) -> &'static str {
+        self.names().0.split(' ').nth(chrono::Datelike::weekday(&d).num_days_from_monday() as usize).unwrap_or_default()
+    }
+
+    /// The days from Monday on and the months, short.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
             Lang::En => ("Mon Tue Wed Thu Fri Sat Sun", "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"),
             Lang::De => ("Mo Di Mi Do Fr Sa So", "Jan. Feb. März Apr. Mai Juni Juli Aug. Sept. Okt. Nov. Dez."),
             Lang::Es => ("lun mar mié jue vie sáb dom", "ene feb mar abr may jun jul ago sept oct nov dic"),
             Lang::Fr => ("lun. mar. mer. jeu. ven. sam. dim.", "janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc."),
             Lang::Hi => ("सोम मंगल बुध गुरु शुक्र शनि रवि", "जन॰ फ़र॰ मार्च अप्रैल मई जून जुल॰ अग॰ सित॰ अक्टू॰ नव॰ दिस॰"),
             Lang::Tr => ("Pzt Sal Çar Per Cum Cmt Paz", "Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara"),
-        };
-        let nth = |list: &'static str, n: u32| list.split(' ').nth(n as usize).unwrap_or_default();
-        let (week, month) = (nth(days, d.weekday().num_days_from_monday()), nth(months, d.month0()));
+        }
+    }
+
+    /// `Wed 30 Dec`.
+    pub fn day(self, d: chrono::NaiveDate) -> String {
+        use chrono::Datelike;
+        let (week, month) = (self.weekday(d), self.names().1.split(' ').nth(d.month0() as usize).unwrap_or_default());
         match self {
             Lang::De => format!("{week}, {}. {month}", d.day()),
             Lang::Tr => format!("{} {month} {week}", d.day()),

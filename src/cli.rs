@@ -8,7 +8,7 @@ use rustymeter::scan::{Roots, Scanner};
 
 const HELP: &str = "\
 What your AI coding cost, estimated from the logs on this computer at API prices.
-On a subscription this is not your bill. Nothing is sent anywhere.
+On a subscription this is not your bill. This program opens no connection.
 
 rustymeter-cli [today | week | month] [options]
 

@@ -26,6 +26,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Ideas, without code
+
+Asking Claude Code for its limits with `/usage --safe-mode` and reading its note of the answer is how
+[Brimsy](https://github.com/LucasDelcloo/Brimsy) (MIT, copyright (c) 2026 NiAlCa - Notchi and LucasDelcloo - Brimsy) does it. The code in
+`src/app/accounts.rs` is this program's own.
+
 ## Libraries
 
 The program is built with these crates and those they need: chrono, memchr, serde, serde_json, windows, windows-numerics and winresource.

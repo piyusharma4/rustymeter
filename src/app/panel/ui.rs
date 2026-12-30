@@ -133,7 +133,7 @@ impl<'a> Ui<'a> {
         Ok(())
     }
 
-    /// `9:30 PM` or `21:30`, as Windows writes it here. With the day when that is not today.
+    /// `9:30 PM` or `21:30`, as Windows writes it here. With the weekday in the days that come, and else with the date.
     pub fn when(&self, seconds: i64) -> String {
         use chrono::{DateTime, Local, Timelike};
         let Some(t) = DateTime::from_timestamp(seconds, 0).map(|t| t.with_timezone(&Local)) else { return String::new() };
@@ -142,6 +142,11 @@ impl<'a> Ui<'a> {
         let n = unsafe { GetTimeFormatEx(windows::core::PCWSTR::null(), TIME_NOSECONDS, Some(&time), windows::core::PCWSTR::null(), Some(&mut text)) };
         // (with the zero at its end)
         let clock = if n > 1 { String::from_utf16_lossy(&text[..n as usize - 1]) } else { t.format("%H:%M").to_string() };
-        if t.date_naive() == Local::now().date_naive() { clock } else { format!("{} {clock}", self.lang.day(t.date_naive())) }
+        let (day, today) = (t.date_naive(), Local::now().date_naive());
+        match (day - today).num_days() {
+            0 => clock,
+            1..=6 => format!("{} {clock}", self.lang.weekday(day)),
+            _ => format!("{} {clock}", self.lang.day(day)),
+        }
     }
 }
