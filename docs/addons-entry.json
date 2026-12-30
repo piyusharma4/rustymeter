@@ -1,0 +1,22 @@
+{
+  "id": "rustymeter",
+  "name": "rustymeter",
+  "version": "{version}",
+  "license": "MIT",
+  "by": "community",
+  "author": "{author}",
+  "experimental": true,
+  "source": "https://github.com/{repo}",
+  "files": {
+    "x64": {
+      "url": "https://github.com/{repo}/releases/download/v{version}/rustymeter-{version}-x64.zip",
+      "sha256": "{sha256}",
+      "size": "{size}"
+    }
+  },
+  "uninstall": "--uninstall",
+  "icon": "https://github.com/{repo}/releases/download/v{version}/rustymeter-256.png",
+  "summary": "What today's AI coding cost, in a small capsule beside the Dock's clock",
+  "description": "A capsule beside the Dock's clock with today's cost of Claude Code and Codex, estimated at the makers' API prices from the logs on your PC. On a subscription that is not your bill. Click it for the cost of today, 7 or 30 days by project, model or day. Each request is counted once, however often the logs repeat it. A model without a known price shows its tokens and no cost. It shows and hides with the Dock, makes room for other capsules, and follows rustyfiles' theme, accent, font and text size. In English. The main monitor only, with the Dock at the bottom or the top. It uses no network. Logs hold prompts and code: only times, ids, model names, token counts and folders are taken from them, and nothing is saved.",
+  "usage": "Turn the Dock on, install it, then Open it. Click the capsule for the panel. Right click it for Refresh, Start with Windows (off until you turn it on) and Quit. To add or change prices, put a prices.json in %APPDATA%\\rustymeter. Remove also takes away its start with Windows; your prices.json stays."
+}

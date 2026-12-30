@@ -1,0 +1,62 @@
+# Every push is tested on Windows and Linux. A tag vX.Y.Z is also built here and published as a release, never from somebody's PC.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  RUST: 1.100.1
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install $RUST --profile minimal -c clippy && rustup default $RUST
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # A build to try, on the run's page
+      - if: runner.os == 'Windows'
+        run: cargo build --release --locked --bins --example fake_dock
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustymeter-x64
+          path: |
+            target/release/rustymeter.exe
+            target/release/rustymeter-cli.exe
+            target/release/examples/fake_dock.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install $env:RUST --profile minimal; rustup default $env:RUST
+      - name: The tag is the version in Cargo.toml
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "the tag $env:GITHUB_REF_NAME is not v$v" }
+      - run: ./package.ps1
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = $env:GITHUB_REF_NAME.TrimStart('v')
+          gh release create $env:GITHUB_REF_NAME --title "rustymeter $v" --notes "Built by this repository's workflow from $env:GITHUB_SHA." "dist/rustymeter-$v-x64.zip" assets/rustymeter-256.png dist/addons-entry.json
+          if ($LASTEXITCODE -ne 0) { throw 'the release was not made' }
