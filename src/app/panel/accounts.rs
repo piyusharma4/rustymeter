@@ -17,7 +17,7 @@ const CARD: f32 = (HEIGHT - 14.0 - CARDS_TOP - 8.0) / 2.0;
 pub const fn live(s: &Settings, tool: Tool) -> bool {
     match tool {
         Tool::Claude => s.live_claude,
-        Tool::Codex => s.live_codex,
+        _ => s.live_codex,
     }
 }
 
@@ -45,7 +45,7 @@ fn card(ui: &Ui, top: f32, tool: Tool, a: &Account, live: bool) -> Result<()> {
     ui.outline(Area(PAD, top, INNER, CARD), 10.0, p.border)?;
     let account = match tool {
         Tool::Claude => "Claude",
-        Tool::Codex => "Codex (ChatGPT)",
+        _ => "Codex (ChatGPT)",
     };
     ui.text(account, Area(left, top + 9.0, 160.0, 20.0), 13.5, true, Align::Left, p.text)?;
     let now = now();
@@ -86,7 +86,11 @@ fn card(ui: &Ui, top: f32, tool: Tool, a: &Account, live: bool) -> Result<()> {
                 l.with("{} does the sign-in and is not on this PC yet. One click installs it, and then your browser opens.", name)
             })?;
             let left = ui.button(right, top + CARD - 36.0, l.t("Install and sign in"), true, Hit::Install(tool))?;
-            ui.button(left - 8.0, top + CARD - 36.0, l.t("Website"), false, Hit::Site(tool)).map(drop)
+            // (a language with long words has no room for the second one)
+            if left - 8.0 - ui.width(l.t("Website"), 12.0, false) - 30.0 > PAD + 8.0 {
+                ui.button(left - 8.0, top + CARD - 36.0, l.t("Website"), false, Hit::Site(tool))?;
+            }
+            Ok(())
         }
         State::Missing => {
             say(&l.with("{} is not on this PC. It signs you in and knows your limits.", name))?;

@@ -25,7 +25,7 @@ fn append(root: &Path, file: &str, text: &str) {
 }
 
 fn scanner(root: &Path) -> Scanner {
-    Scanner::new(Roots { claude: vec![root.join("claude"), root.join("none")], codex: vec![root.join("codex")] }, 30)
+    Scanner::new(Roots { claude: vec![root.join("claude"), root.join("none")], codex: vec![root.join("codex")], others: vec![(Tool::Gemini, root.join("gemini/tmp")), (Tool::Copilot, root.join("copilot/session-state")), (Tool::Cline, root.join("cline/sessions"))] }, 30)
 }
 
 fn output(s: &Scanner) -> u64 {
@@ -110,4 +110,26 @@ fn old_files_are_left_alone_unless_a_newer_fork_needs_them() {
     assert_eq!((child.len(), child[0].project.name(), child[0].speed), (1, "api".into(), Speed::Fast));
     assert_eq!(output(&s), 3 + 5 + 7, "the parent's two once, and the child's own");
     assert!(!s.refresh());
+}
+
+#[test]
+fn the_other_tools_are_read_again_when_their_files_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let message = |id: u32, output: u32| format!("{{\"id\":\"{id}\",\"timestamp\":\"2026-12-30T10:00:00.000Z\",\"type\":\"gemini\",\"tokens\":{{\"input\":0,\"output\":{output}}},\"model\":\"gemini-3.1-pro-preview\"}}\n");
+    let chat = "gemini/tmp/shop/chats/session-1.jsonl";
+    put(dir.path(), chat, &message(1, 1));
+    put(dir.path(), "gemini/tmp/shop/logs.json", "[{\"tokens\":1}]");
+    put(dir.path(), "gemini/tmp/shop/.project_root", "C:\\work\\shop\n");
+    put(dir.path(), "copilot/session-state/a/events.jsonl", "{\"type\":\"session.shutdown\",\"timestamp\":\"2026-12-30T10:00:00.000Z\",\"data\":{\"modelMetrics\":{\"gpt-5.5\":{\"usage\":{\"inputTokens\":0,\"outputTokens\":2}}}}}\n");
+    put(dir.path(), "cline/sessions/b/b.messages.json", "{\"messages\":[{\"id\":\"m\",\"ts\":1798649045020,\"metrics\":{\"inputTokens\":0,\"outputTokens\":4}}]}");
+    let mut s = scanner(dir.path());
+    s.refresh();
+    assert_eq!((output(&s), s.files(), s.unread()), (7, 3, 0));
+    let e = s.events();
+    let gemini = e.iter().find(|e| e.tool == Tool::Gemini).unwrap();
+    assert_eq!(gemini.project.path(), "C:\\work\\shop");
+    // the same message grew, and another came
+    put(dir.path(), chat, &(message(1, 1) + &message(1, 8) + &message(2, 16)));
+    assert!(s.refresh() && !s.refresh());
+    assert_eq!(output(&s), 24 + 6);
 }

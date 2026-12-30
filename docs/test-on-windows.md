@@ -9,13 +9,14 @@ add-on list asks for it.
 3. **Dock.** Hide and show the Dock, open the tray, switch to a full-screen window and back. The capsule goes and comes with it.
 4. **Little room.** Open more and more apps. The capsule gets smaller, then moves beside Start, then waits in the tray, and never lies over
    the Dock or a window. Let the icons grow under the pointer: they pass over the capsule. Close the apps again: it comes back.
-5. **Accounts.** With Claude Code or Codex on the PC: sign in, turn on the limits and compare them with `/usage` in Claude Code and with
-   ChatGPT's usage page. Without the tools the page offers to get them.
+5. **Accounts.** Without Codex on the PC: *Install and sign in* opens a window with winget, then one with the sign-in, then the browser, and the
+   page shows the account. Close the first window early: the page says that it was not installed. Then turn on the limits and compare them with `/usage` in Claude Code and with
+   ChatGPT's usage page.
 6. **Quick access.** Add a file, a folder and a copied link, drop one on the capsule, open each, remove one. Open a recent project's folder
    and its tool.
 7. **Settings.** Try each. Ctrl+Alt+U opens and closes the panel from another program. Look at Hindi: its letters come from another font.
 8. **Panel.** Try each page, period and list, the wheel, Tab and Enter, Esc and a click elsewhere.
-9. **Live numbers.** Ask Claude Code something. The cost changes within 15 seconds.
+9. **Live numbers.** Ask Claude Code something. The cost changes within 15 seconds. Use another tool too and look under *Tools*.
 10. **Look.** Change theme, accent, font and text size in rustyfiles. Capsule and panel follow without a restart. Try 125 % or 150 %
    display scaling too.
 11. **Twice.** Open it again: one copy runs, and its panel opens.

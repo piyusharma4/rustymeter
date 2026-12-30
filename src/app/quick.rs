@@ -26,6 +26,11 @@ pub const fn home(tool: Tool) -> &'static str {
     match tool {
         Tool::Claude => "https://code.claude.com/docs/en/setup",
         Tool::Codex => "https://developers.openai.com/codex/cli",
+        Tool::Copilot => "https://docs.github.com/copilot/how-tos/copilot-cli",
+        Tool::Gemini => "https://geminicli.com/docs/",
+        Tool::OpenCode => "https://opencode.ai/docs/",
+        Tool::Cline => "https://docs.cline.bot/",
+        Tool::Kilo => "https://kilo.ai/docs/",
     }
 }
 
@@ -36,9 +41,10 @@ pub fn open(target: &str) {
     unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), PCWSTR::null(), &folder, SW_SHOWNORMAL) };
 }
 
-/// Starts Claude Code or Codex in a console window of its own, in this folder or your home.
+/// Starts a tool in a console window of its own, in this folder or your home. One that lives in an editor has no program to start:
+/// then the folder opens.
 pub fn start(tool: Tool, folder: Option<&str>) {
-    let Some(program) = accounts::program(tool) else { return open(home(tool)) };
+    let Some(program) = accounts::program(tool) else { return open(folder.unwrap_or(home(tool))) };
     let folder = folder.map(Into::into).or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default();
     let _ = Command::new(program).current_dir(folder).creation_flags(CREATE_NEW_CONSOLE.0).spawn();
 }

@@ -76,7 +76,7 @@ fn main() -> ExitCode {
         print(&r, &prices, a.days);
     }
     if scanner.files() == 0 {
-        eprintln!("No logs of Claude Code or Codex from this time were found.");
+        eprintln!("No logs of an AI coding tool from this time were found.");
     }
     if scanner.failed + scanner.unread() > 0 {
         eprintln!("Left out: {} files and {} lines that could not be read.", scanner.failed, scanner.unread());
@@ -93,12 +93,12 @@ fn json(r: &Report, prices: &Prices) -> String {
             v
         }).collect::<Vec<_>>()
     };
-    let all = serde_json::json!({ "pricesAsOf": prices.as_of, "total": sum(&r.total), "days": rows(&r.days), "projects": rows(&r.projects), "models": rows(&r.models) });
+    let all = serde_json::json!({ "pricesAsOf": prices.as_of, "total": sum(&r.total), "days": rows(&r.days), "projects": rows(&r.projects), "models": rows(&r.models), "tools": rows(&r.tools) });
     serde_json::to_string_pretty(&all).unwrap_or_default()
 }
 
 fn print(r: &Report, prices: &Prices, days: u32) {
-    for (title, rows) in [("Day", &r.days), ("Project", &r.projects), ("Model", &r.models)] {
+    for (title, rows) in [("Day", &r.days), ("Project", &r.projects), ("Model", &r.models), ("Tool", &r.tools)] {
         if days == 1 && title == "Day" {
             continue;
         }

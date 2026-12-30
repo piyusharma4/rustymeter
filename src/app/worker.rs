@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, SystemTime};
 
+use rustymeter::Tool;
 use rustymeter::price::Prices;
 use rustymeter::report::{Clock, recent, report};
 use rustymeter::scan::{Roots, Scanner};
@@ -64,7 +65,7 @@ pub fn start(tell: impl Fn(Numbers) + Send + 'static) -> Sender<Ask> {
                 tell(Numbers {
                     reports: [over(1), over(7), over(30)],
                     folders: TOOLS.into_iter().flat_map(|t| scanner.folders(t)).collect(),
-                    newest: TOOLS.into_iter().filter_map(|t| scanner.newest(t)).max(),
+                    newest: Tool::ALL.into_iter().filter_map(|t| scanner.newest(t)).max(),
                     projects,
                     codex_limits: scanner.codex_limits(),
                     as_of: prices.as_of.clone(),

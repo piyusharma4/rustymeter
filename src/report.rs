@@ -1,4 +1,4 @@
-//! Adds the requests up: by day, by project and by model.
+//! Adds the requests up: by day, by project, by model and by tool.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -40,6 +40,7 @@ pub struct Report {
     /// The most expensive first.
     pub projects: Vec<Row>,
     pub models: Vec<Row>,
+    pub tools: Vec<Row>,
 }
 
 /// The clock a day is told by.
@@ -70,11 +71,11 @@ pub fn report(events: &[Event], prices: &Prices, clock: Clock, today: NaiveDate,
     let first = today.checked_sub_days(Days::new(u64::from(days - 1))).unwrap_or(today);
     let mut total = Sum::default();
     let mut by_day: BTreeMap<NaiveDate, Sum> = first.iter_days().take(days as usize).map(|d| (d, Sum::default())).collect();
-    let (mut by_project, mut by_model) = (HashMap::new(), HashMap::<String, Sum>::new());
+    let (mut by_project, mut by_model, mut by_tool) = (HashMap::new(), HashMap::<String, Sum>::new(), HashMap::<Tool, Sum>::new());
     for e in events {
         let Some(day) = by_day.get_mut(&clock.day(e.at)) else { continue };
-        let cost = prices.cost(&e.model, e.speed, e.us_only, &e.tokens);
-        for sum in [&mut total, day, &mut by_project.entry(e.project.key()).or_insert_with(|| (&*e.project, Sum::default())).1, by_model.entry(crate::price::plain(&e.model)).or_default()] {
+        let cost = prices.of_event(e);
+        for sum in [&mut total, day, &mut by_project.entry(e.project.key()).or_insert_with(|| (&*e.project, Sum::default())).1, by_model.entry(crate::price::plain(&e.model)).or_default(), by_tool.entry(e.tool).or_default()] {
             Sum::add(sum, cost, &e.tokens);
         }
     }
@@ -87,6 +88,7 @@ pub fn report(events: &[Event], prices: &Prices, clock: Clock, today: NaiveDate,
         days: by_day.into_iter().rev().map(|(d, sum)| Row { name: d.format("%Y-%m-%d").to_string(), sum }).collect(),
         projects: rows(by_project.into_values().map(|(p, sum)| (project(p), sum))),
         models: rows(by_model),
+        tools: rows(by_tool.into_iter().map(|(t, sum)| (t.name().to_string(), sum))),
     }
 }
 
@@ -180,6 +182,7 @@ mod tests {
             model: model.into(),
             speed: Speed::Standard,
             us_only: false,
+            own_cost: None,
             tokens: Tokens { output, ..Default::default() },
         }
     }
@@ -223,7 +226,7 @@ mod tests {
 
     #[test]
     fn the_folders_come_back_with_the_latest_first() {
-        let at = |path: &str, tool: Tool, at: i64| Event { at, tool, project: std::sync::Arc::new(crate::Project::new(path)), model: "m".into(), speed: Default::default(), us_only: false, tokens: Tokens::default() };
+        let at = |path: &str, tool: Tool, at: i64| Event { at, tool, project: std::sync::Arc::new(crate::Project::new(path)), model: "m".into(), speed: Default::default(), us_only: false, tokens: Tokens::default(), own_cost: None };
         let r = recent(&[at("C:\\a", Tool::Claude, 5), at("C:\\b", Tool::Claude, 7), at("c:/A/", Tool::Codex, 9)]);
         assert_eq!(r.iter().map(|r| (r.path.as_str(), r.tool)).collect::<Vec<_>>(), [("c:/A/", Tool::Codex), ("C:\\b", Tool::Claude)]);
     }

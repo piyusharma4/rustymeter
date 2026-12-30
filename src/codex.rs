@@ -237,6 +237,7 @@ pub fn settle<'a>(logs: impl IntoIterator<Item = (&'a Log, Arc<Project>, Speed)>
                 speed: r.speed.unwrap_or(*configured),
                 us_only: false,
                 tokens: r.count.tokens(),
+                own_cost: None,
             });
         }
     }

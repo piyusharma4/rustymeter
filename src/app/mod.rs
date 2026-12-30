@@ -681,7 +681,7 @@ impl App {
     fn set_live(&mut self, tool: Tool, on: bool) {
         self.change(|s| match tool {
             Tool::Claude => s.live_claude = on,
-            Tool::Codex => s.live_codex = on,
+            _ => s.live_codex = on,
         });
         accounts::set_live(tool, on);
         if on {
@@ -719,7 +719,7 @@ fn press(hit: Hit) {
         Hit::Live(tool) => drop(with(|a| a.set_live(tool, !panel::accounts::live(&a.settings, tool)))),
         Hit::Start(tool) => quick::start(tool, None),
         Hit::Page(Tool::Claude) => quick::open(quick::CLAUDE_USAGE),
-        Hit::Page(Tool::Codex) => quick::open(quick::CHATGPT_USAGE),
+        Hit::Page(_) => quick::open(quick::CHATGPT_USAGE),
         Hit::Shortcut(i) => {
             if let Some(target) = with(|a| a.settings.shortcuts.get(i).map(|s| s.target.clone())).flatten() {
                 quick::open(&target);

@@ -34,5 +34,6 @@ Asking Claude Code for its limits with `/usage --safe-mode` and reading its note
 
 ## Libraries
 
-The program is built with these crates and those they need: chrono, memchr, serde, serde_json, windows, windows-numerics and winresource.
+The program is built with these crates and those they need: chrono, memchr, rusqlite, serde, serde_json, windows, windows-numerics and winresource.
 All of them are offered under the MIT licence, among others. Their texts are in each crate's own repository.
+rusqlite brings SQLite with it, which is in the public domain.

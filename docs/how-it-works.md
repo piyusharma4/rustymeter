@@ -8,9 +8,11 @@ In plain words, for anyone who wants to change it or explain it.
    and how many tokens went in and out.
 2. [`scan.rs`](../src/scan.rs) looks at the folders every 15 seconds. A file that grew is read from where the last reading stopped.
 3. [`claude.rs`](../src/claude.rs) takes the counts out of the line. [`codex.rs`](../src/codex.rs) does the same for Codex.
+   The other tools have smaller files, which are read whole when they change: [`copilot.rs`](../src/copilot.rs), [`gemini.rs`](../src/gemini.rs),
+   [`cline.rs`](../src/cline.rs) and [`opencode.rs`](../src/opencode.rs), which reads a database.
 4. The same file throws out repeats, so each request counts once.
 5. [`price.rs`](../src/price.rs) turns tokens into dollars with the table in `prices.json`.
-6. [`report.rs`](../src/report.rs) adds up by day, project and model.
+6. [`report.rs`](../src/report.rs) adds up by day, project, model and tool.
 7. The capsule shows today's sum.
 
 ## What a request costs
@@ -29,6 +31,23 @@ A coding tool sends the whole conversation again with each request. Nearly all o
 price here. So a count of tokens alone says little about cost: 40 million tokens can cost less than 5 million.
 
 Three things change a price: fast mode, a very long prompt with some models, and US-only processing at Anthropic (1.1 times).
+
+## The same words, another meaning
+
+Each tool names its counts alike and means something else. Taking them at their word gives a wrong sum:
+
+| Tool | Is the cache part of "input"? | Is thinking part of "output"? |
+|---|---|---|
+| Claude Code | no | yes |
+| Codex | yes | yes |
+| Copilot CLI | yes | yes |
+| Gemini CLI | yes | no, it is a count of its own and paid as output |
+| OpenCode, Kilo | no | no, the same |
+| Cline, sessions | yes | yes, as far as it logs it |
+| Cline, older tasks | no | yes |
+
+So each reader turns them into the same five kinds, which are apart from each other. To be sure of the meaning, OpenCode, Gemini CLI and Cline
+were run against a small stand-in for a model server that answers with known counts, and the logs they wrote are what the tests are made of.
 
 ## Why repeats are the hard part
 
@@ -68,6 +87,8 @@ How much of a plan is used is known only to Anthropic and OpenAI. The straight w
 servers. Anthropic forbids that to other programs, and a token is as good as a password. So [`accounts.rs`](../src/app/accounts.rs) asks the
 tools, which are allowed to know:
 
+- When the tool is missing, the page installs it with `winget`, Windows' own package manager, in a window you see. The makers offer a shorter way, a
+  script piped into PowerShell. A program that does that looks like malware to a virus scanner, and rightly so.
 - Claude Code has a command `/usage`. Run without a window, it asks Anthropic and notes the answer in `.claude.json`. rustymeter reads the
   note, and nothing else of that file.
 - Codex has an "app server" for other programs: they write a line of JSON to it and get a line back. OpenAI documents it, and
@@ -78,6 +99,9 @@ A program that hangs is stopped after 30 seconds, together with everything it st
 ## Choices, and why
 
 - **An unknown model has no cost.** A guess from a model with a similar name looks right and can be five times off.
+- **Another maker's model has the tool's own cost.** OpenCode and Cline log one. It is used only where `prices.json` has no price.
+- **SQLite is built in.** OpenCode and Kilo keep their messages in a database. It adds 2 MB to the program, and reading the file any other way
+  would be guesswork.
 - **Prices are built in.** Fetching them would need the network, and "opens no connection itself" is a promise that is easy to check in
   the source.
 - **Live limits are off at first.** The tools go online for them, so that is your decision.

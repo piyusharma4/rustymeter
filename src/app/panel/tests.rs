@@ -114,7 +114,7 @@ fn the_keyboard_goes_round_and_passes_over_rows() {
     let all = parts(&State::default(), &Given::default());
     let mut s = State::default();
     s.step(&all, true);
-    assert_eq!(s.focus, Some(Hit::View(2)));
+    assert_eq!(s.focus, Some(Hit::View(3)));
     s.step(&all, false);
     assert_eq!(s.focus, Some(Hit::Tab(0)));
     s.step(&[], false);

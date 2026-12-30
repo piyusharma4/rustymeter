@@ -292,7 +292,7 @@ pub fn settle<'a>(logs: impl IntoIterator<Item = (&'a Log, Arc<Project>)>) -> Ve
     let keep = without_replays(&found);
     let mut events = Vec::with_capacity(found.len());
     for ((r, project), _) in found.into_iter().zip(keep).filter(|(_, keep)| *keep) {
-        let event = |model, tokens| Event { at: r.at, tool: Tool::Claude, project: project.clone(), model, speed: r.speed, us_only: r.us_only, tokens };
+        let event = |model, tokens| Event { at: r.at, tool: Tool::Claude, project: project.clone(), model, speed: r.speed, us_only: r.us_only, tokens, own_cost: None };
         events.extend(r.advisors.iter().map(|(model, t)| Event { speed: Speed::Standard, ..event(model.clone(), *t) }));
         events.push(event(r.model.clone(), r.tokens));
     }

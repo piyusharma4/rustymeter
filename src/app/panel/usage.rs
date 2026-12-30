@@ -1,10 +1,12 @@
-//! The cost of today, 7 or 30 days, listed by project, model or day.
+//! The cost of today, 7 or 30 days, listed by project, model, tool or day.
 
+use rustymeter::Tool;
 use rustymeter::lang::Lang;
 use rustymeter::report::{Report, Row, dollars, short, usual_day};
 use windows::core::Result;
 
 use super::super::Numbers;
+use super::super::accounts::TOOLS;
 use super::super::canvas::{Align, Area};
 use super::ui::Ui;
 use super::{HEIGHT, Hit, INNER, PAD, Page, RIGHT, State, TOP, note};
@@ -16,10 +18,12 @@ const ROWS_TOP: f32 = VIEWS_TOP + 36.0;
 const ROW: f32 = 31.0;
 /// Rows that fit. The wheel and the arrow keys bring the others.
 pub const ROWS: usize = 6;
+/// The view that lists days.
+const DAYS: usize = 3;
 
 pub fn rows<'a>(s: &State, n: &'a Numbers) -> &'a [Row] {
     let r: &Report = &n.reports[s.period];
-    [&r.projects, &r.models, &r.days][s.view]
+    [&r.projects, &r.models, &r.tools, &r.days][s.view]
 }
 
 pub fn draw(ui: &Ui, page: &Page) -> Result<()> {
@@ -35,7 +39,7 @@ pub fn draw(ui: &Ui, page: &Page) -> Result<()> {
         }
     }
     ui.switch(Area(PAD, PERIODS_TOP, INNER, SWITCH), &[l.t("Today"), l.t("7 days"), l.t("30 days")], s.period, Hit::Period)?;
-    ui.switch(Area(PAD, VIEWS_TOP, INNER, SWITCH), &[l.t("Projects"), l.t("Models"), l.t("Days")], s.view, Hit::View)?;
+    ui.switch(Area(PAD, VIEWS_TOP, INNER, SWITCH), &[l.t("Projects"), l.t("Models"), l.t("Tools"), l.t("Days")], s.view, Hit::View)?;
 
     let rows = n.map_or(&[][..], |n| rows(s, n));
     match n {
@@ -65,7 +69,7 @@ fn list(ui: &Ui, rows: &[Row]) -> Result<()> {
     for (i, row) in rows.iter().skip(s.first_row).take(ROWS).enumerate() {
         let top = ROWS_TOP + i as f32 * ROW;
         ui.press(Area(PAD - 6.0, top, INNER + 12.0, ROW), 6.0, Hit::Row(i))?;
-        let name = if s.view == 2 { day(l, &row.name) } else { row.name.clone() };
+        let name = if s.view == DAYS { day(l, &row.name) } else { row.name.clone() };
         let line = |x: f32, w: f32| Area(PAD + INNER * x, top + 3.0, INNER * w, 19.0);
         ui.text(&name, line(0.0, 0.52), 12.5, false, Align::Left, p.text)?;
         ui.text(&short(row.sum.tokens), line(0.53, 0.2), 11.5, false, Align::Right, p.third)?;
@@ -95,7 +99,8 @@ fn nothing(ui: &Ui, n: &Numbers) -> Result<()> {
                 ui.text(&home_short(&folder.to_string_lossy()), Area(PAD + 8.0, y, INNER - 8.0, 16.0), 11.5, false, Align::Left, p.second)?;
                 y += 16.0;
             }
-            y += 8.0;
+            let others = Tool::ALL.into_iter().filter(|t| !TOOLS.contains(t)).map(Tool::name).collect::<Vec<_>>().join(", ");
+            y += ui.paragraph(&l.with("And for {}", &others), Area(PAD, y, INNER, 34.0), 11.5, p.second)? + 8.0;
         }
     }
     let text = l.t("Chats in the Claude and ChatGPT apps or on the web leave no log here, so they have no cost here. Claude chats do count in the plan limits on the Accounts tab.");
@@ -131,7 +136,7 @@ pub fn day(l: Lang, iso: &str) -> String {
 pub fn as_text(n: &Numbers) -> String {
     let today = &n.reports[0];
     let mut text = format!("AI coding today: {} (estimate at API prices), {} tokens\r\n", today.total.cost_text(), short(today.total.tokens));
-    for (title, rows) in [("Projects", &today.projects), ("Models", &today.models)] {
+    for (title, rows) in [("Projects", &today.projects), ("Models", &today.models), ("Tools", &today.tools)] {
         if !rows.is_empty() {
             text += &format!("\r\n{title}\r\n");
         }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::{Speed, Tokens};
+use crate::{Event, Speed, Tokens};
 
 const BUILT_IN: &str = include_str!("../prices.json");
 
@@ -20,6 +20,7 @@ pub struct Price {
     /// Fast mode multiplies everything. Without it a fast request has no known price.
     pub fast: Option<f64>,
     pub long: Option<Long>,
+    pub before: Option<Before>,
 }
 
 /// A request with a longer prompt than `above` tokens costs more, all of it.
@@ -30,6 +31,14 @@ pub struct Long {
     /// Multiplies input, cache writes and cache reads.
     pub input: f64,
     pub output: f64,
+}
+
+/// Until this day (`2027-01-01`, by UTC) everything cost `times` as much.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Before {
+    pub day: chrono::NaiveDate,
+    pub times: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -56,6 +65,13 @@ impl Prices {
 
     pub fn of(&self, model: &str) -> Option<&Price> {
         self.models.get(&plain(model))
+    }
+
+    /// The cost of a logged request, on the day it was sent. For a model without a price here it is what the tool itself says.
+    pub fn of_event(&self, e: &Event) -> Option<f64> {
+        let Some(cost) = self.cost(&e.model, e.speed, e.us_only, &e.tokens) else { return e.own_cost };
+        let day = chrono::DateTime::from_timestamp_millis(e.at).unwrap_or_default().date_naive();
+        Some(cost * self.of(&e.model).and_then(|p| p.before).filter(|b| day < b.day).map_or(1.0, |b| b.times))
     }
 
     /// What the request costs, or `None` when that is not known. Never a guess from a model with a similar name.
@@ -108,6 +124,10 @@ pub fn plain(model: &str) -> String {
             m.truncate(m.len() - len);
         }
     }
+    // (Gemini CLI's own name for the same model)
+    if let Some(short) = m.strip_suffix("-customtools") {
+        m.truncate(short.len());
+    }
     // "claude-opus-4.5" is how some hosts write it
     if m.starts_with("claude-") { m.replace('.', "-") } else { m }
 }
@@ -117,6 +137,19 @@ mod tests {
     use super::*;
 
     const MILLION: u64 = 1_000_000;
+
+    #[test]
+    fn a_price_that_changed_is_taken_by_the_day_and_a_tools_own_cost_only_without_one() {
+        let p = Prices::built_in();
+        let at = |day: &str| chrono::DateTime::parse_from_rfc3339(&format!("{day}T12:00:00Z")).unwrap().timestamp_millis();
+        let of = |model: &str, day: &str, own_cost| {
+            let project = std::sync::Arc::new(crate::Project::new("p"));
+            p.of_event(&Event { at: at(day), tool: crate::Tool::Gemini, project, model: model.into(), speed: Speed::Standard, us_only: false, tokens: Tokens { input: MILLION, ..Default::default() }, own_cost })
+        };
+        assert_eq!((of("gemini-3.8-flash", "2026-12-31", None), of("gemini-3.8-flash", "2027-01-01", Some(9.0))), (Some(0.75), Some(1.5)));
+        assert_eq!((of("big-pickle", "2026-12-31", Some(0.5)), of("big-pickle", "2026-12-31", None)), (Some(0.5), None));
+        assert_eq!(plain("gemini-3.1-pro-preview-customtools"), "gemini-3.1-pro-preview");
+    }
 
     #[test]
     fn the_built_in_table_is_sound() {

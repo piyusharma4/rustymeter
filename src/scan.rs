@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::limits::Limits;
-use crate::{Event, Names, Project, Speed, Tool, claude, codex};
+use crate::{Event, Names, Project, Speed, Tool, claude, cline, codex, copilot, gemini, opencode, whole};
 
 /// Where the tools keep their logs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,23 +17,49 @@ pub struct Roots {
     pub claude: Vec<PathBuf>,
     /// Folders that hold `sessions`.
     pub codex: Vec<PathBuf>,
+    /// The other tools: a folder with logs somewhere below it, or a database.
+    pub others: Vec<(Tool, PathBuf)>,
 }
 
+/// Editors that Cline's extension can be in.
+const EDITORS: [&str; 6] = ["Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf", "Antigravity"];
+
 impl Roots {
-    /// The usual places, or those `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name (several with commas between them).
+    /// The usual places, or those that the tools' own variables name (several with commas between them).
     pub fn usual() -> Roots {
         let home = std::env::home_dir().unwrap_or_default();
         let from = |variable: &str, usual: &[&str]| match std::env::var(variable) {
             Ok(list) if !list.trim().is_empty() => list.split(',').map(|p| PathBuf::from(p.trim())).collect(),
             _ => usual.iter().map(|p| home.join(p)).collect(),
         };
-        Roots { claude: from("CLAUDE_CONFIG_DIR", &[".claude", ".config/claude"]), codex: from("CODEX_HOME", &[".codex"]) }
+        let set = |variable: &str| std::env::var_os(variable).filter(|v| !v.is_empty()).map(PathBuf::from);
+        // (OpenCode and Kilo use this folder on Windows as well)
+        let share = set("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+        let editors = if cfg!(windows) {
+            set("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming"))
+        } else if cfg!(target_os = "macos") {
+            home.join("Library/Application Support")
+        } else {
+            home.join(".config")
+        };
+        let cline = set("CLINE_DATA_DIR").or_else(|| Some(set("CLINE_DIR")?.join("data"))).unwrap_or_else(|| home.join(".cline/data"));
+        let mut others = vec![
+            (Tool::Copilot, set("COPILOT_HOME").unwrap_or_else(|| home.join(".copilot")).join("session-state")),
+            (Tool::Gemini, set("GEMINI_CLI_HOME").unwrap_or_else(|| home.clone()).join(".gemini/tmp")),
+            (Tool::OpenCode, share.join("opencode/opencode.db")),
+            (Tool::Kilo, share.join("kilo/kilo.db")),
+            (Tool::Cline, cline.join("sessions")),
+            (Tool::Cline, cline.join("tasks")),
+        ];
+        others.extend(EDITORS.map(|e| (Tool::Cline, editors.join(e).join("User/globalStorage/saoudrizwan.claude-dev/tasks"))));
+        Roots { claude: from("CLAUDE_CONFIG_DIR", &[".claude", ".config/claude"]), codex: from("CODEX_HOME", &[".codex"]), others }
     }
 }
 
 enum Log {
     Claude(claude::Log),
     Codex(codex::Log),
+    Whole(Tool, whole::Log),
 }
 
 struct Seen {
@@ -84,6 +110,12 @@ impl Scanner {
             find(&root.join("sessions"), Tool::Codex, &mut all);
             find(&root.join("archived_sessions"), Tool::Codex, &mut all);
         }
+        for (tool, place) in &self.roots.others {
+            match tool {
+                Tool::OpenCode | Tool::Kilo => all.extend(database(place, *tool)),
+                _ => find(place, *tool, &mut all),
+            }
+        }
         self.newest.clear();
         for f in &all {
             let newest = self.newest.entry(f.tool).or_insert(f.modified);
@@ -116,6 +148,9 @@ impl Scanner {
         if self.files.get(&f.path).is_some_and(|s| s.modified == f.modified && s.len == f.len) {
             return false;
         }
+        if !matches!(f.tool, Tool::Claude | Tool::Codex) {
+            return self.read_whole(f);
+        }
         let new = || Seen {
             modified: SystemTime::UNIX_EPOCH,
             len: 0,
@@ -123,7 +158,7 @@ impl Scanner {
             mark: Vec::new(),
             log: match f.tool {
                 Tool::Claude => Log::Claude(claude::Log::default()),
-                Tool::Codex => Log::Codex(codex::Log::default()),
+                _ => Log::Codex(codex::Log::default()),
             },
         };
         let mut seen = self.files.remove(&f.path).unwrap_or_else(new);
@@ -143,9 +178,32 @@ impl Scanner {
         done.is_ok()
     }
 
+    fn read_whole(&mut self, f: &Found) -> bool {
+        let names = &mut self.names;
+        let log = match f.tool {
+            Tool::OpenCode | Tool::Kilo => {
+                let since = SystemTime::now().checked_sub(self.keep).unwrap_or(SystemTime::UNIX_EPOCH);
+                let since = since.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+                opencode::read(&f.path, since, names).ok()
+            }
+            tool => fs::read(&f.path).ok().map(|text| match tool {
+                Tool::Copilot => copilot::read(&text, names),
+                Tool::Gemini => whole::Log { folder: gemini::folder(&f.path), ..gemini::read(&text, names) },
+                _ => cline::read(&f.path, &text, names),
+            }),
+        };
+        // (a file that is being written or locked is tried again the next time, and what was read before still counts)
+        let Some(log) = log else {
+            self.failed += 1;
+            return false;
+        };
+        self.files.insert(f.path.clone(), Seen { modified: f.modified, len: f.len, read_to: 0, mark: Vec::new(), log: Log::Whole(f.tool, log) });
+        true
+    }
+
     /// Every request in the logs that were read, each once.
     pub fn events(&self) -> Vec<Event> {
-        let (mut claude, mut codex) = (Vec::new(), Vec::new());
+        let (mut claude, mut codex, mut others) = (Vec::new(), Vec::new(), Vec::new());
         // Claude Code's folder has the project's path with every other sign turned into a dash. A log can start in a folder below it,
         // so of the paths in the logs the one that fits the folder's name is taken, else the first.
         let mut folders: HashMap<String, &str> = HashMap::new();
@@ -168,10 +226,12 @@ impl Scanner {
                     claude.push((log, project(folders.get(&folder).copied().unwrap_or(&folder))));
                 }
                 Log::Codex(log) => codex.push((log, project(log.cwd.as_deref().unwrap_or_default()), self.configured_speed(path))),
+                Log::Whole(tool, log) => others.push((*tool, log)),
             }
         }
         let mut events = claude::settle(claude);
         events.extend(codex::settle(codex));
+        events.extend(whole::settle(others, project));
         events
     }
 
@@ -192,11 +252,12 @@ impl Scanner {
 
     /// The folders that are looked in for a tool's logs, and whether they exist.
     pub fn folders(&self, tool: Tool) -> Vec<(PathBuf, bool)> {
-        let (roots, inside) = match tool {
-            Tool::Claude => (&self.roots.claude, "projects"),
-            Tool::Codex => (&self.roots.codex, "sessions"),
+        let places: Vec<PathBuf> = match tool {
+            Tool::Claude => self.roots.claude.iter().map(|r| r.join("projects")).collect(),
+            Tool::Codex => self.roots.codex.iter().map(|r| r.join("sessions")).collect(),
+            _ => self.roots.others.iter().filter(|o| o.0 == tool).map(|o| o.1.clone()).collect(),
         };
-        roots.iter().map(|r| r.join(inside)).map(|p| (p.is_dir(), p)).map(|(there, p)| (p, there)).collect()
+        places.into_iter().map(|p| (p.exists(), p)).map(|(there, p)| (p, there)).collect()
     }
 
     /// What Codex said last about its plan.
@@ -214,6 +275,7 @@ impl Scanner {
         self.files.values().map(|s| match &s.log {
             Log::Claude(l) => l.unread,
             Log::Codex(l) => l.unread,
+            Log::Whole(_, l) => l.unread,
         }).sum()
     }
 }
@@ -223,7 +285,27 @@ fn named(path: &Path, id: &str) -> bool {
     !id.is_empty() && path.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id))
 }
 
-/// All `.jsonl` files under a folder. Links are not followed, so a loop cannot trap the walk.
+/// Whether a file is one of the tool's logs, by its name.
+fn is_log(tool: Tool, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    match tool {
+        Tool::Copilot => name == "events.jsonl",
+        Tool::Gemini => name.starts_with("session-") && (name.ends_with(".jsonl") || name.ends_with(".json")),
+        Tool::Cline => cline::is_log(name),
+        _ => name.ends_with(".jsonl"),
+    }
+}
+
+/// A database and the file beside it with its latest changes.
+fn database(path: &Path, tool: Tool) -> Option<Found> {
+    let main = fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let changes = fs::metadata(path.with_extension("db-wal")).ok();
+    let time = |m: &fs::Metadata| m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let modified = changes.as_ref().map_or(time(&main), |c| time(c).max(time(&main)));
+    Some(Found { path: path.to_path_buf(), tool, modified, len: main.len() + changes.map_or(0, |c| c.len()) })
+}
+
+/// All of a tool's logs under a folder. Links are not followed, so a loop cannot trap the walk.
 fn find(folder: &Path, tool: Tool, out: &mut Vec<Found>) {
     let Ok(entries) = fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
@@ -232,7 +314,7 @@ fn find(folder: &Path, tool: Tool, out: &mut Vec<Found>) {
         if kind.is_dir() {
             find(&path, tool, out);
         } else if kind.is_file()
-            && path.extension().is_some_and(|e| e == "jsonl")
+            && is_log(tool, &path)
             && let Ok(meta) = fs::metadata(&path)
         {
             // (asked by path: on Windows the folder's own listing can be behind for a file that is still open)
@@ -269,6 +351,8 @@ fn read_on(file: File, seen: &mut Seen, names: &mut Names) -> io::Result<()> {
         match &mut seen.log {
             Log::Claude(log) => log.line(&line, names),
             Log::Codex(log) => log.line(&line, names),
+            // (never read line by line)
+            Log::Whole(..) => {}
         }
         seen.read_to += n as u64;
     }

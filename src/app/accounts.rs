@@ -37,6 +37,7 @@ use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHI
 use windows::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
 use windows::core::{PCWSTR, w};
 
+/// The tools with an account here. The others are only counted: they never come to the functions below.
 pub const TOOLS: [Tool; 2] = [Tool::Claude, Tool::Codex];
 
 /// How often the limits are asked for while you can see them, in seconds.
@@ -202,7 +203,7 @@ fn in_a_window(mut order: Command, tell: &Sender<Ask>, then: Ask) -> bool {
 fn sign_in(tool: Tool, tell: &Sender<Ask>) -> bool {
     let args: &[&str] = match tool {
         Tool::Claude => &["auth", "login"],
-        Tool::Codex => &["login"],
+        _ => &["login"],
     };
     let Some(program) = program(tool) else { return false };
     let mut order = Command::new(program);
@@ -210,11 +211,12 @@ fn sign_in(tool: Tool, tell: &Sender<Ask>) -> bool {
     in_a_window(order, tell, Ask::SignInOver(tool))
 }
 
-/// The tools' names in Windows' package manager. Both makers publish them there themselves.
-const fn package(tool: Tool) -> &'static str {
+/// The tools' names in Windows' package manager, for the two with an account here.
+const fn package(tool: Tool) -> Option<&'static str> {
     match tool {
-        Tool::Claude => "Anthropic.ClaudeCode",
-        Tool::Codex => "OpenAI.Codex",
+        Tool::Claude => Some("Anthropic.ClaudeCode"),
+        Tool::Codex => Some("OpenAI.Codex"),
+        _ => None,
     }
 }
 
@@ -226,8 +228,9 @@ fn winget() -> Option<PathBuf> {
 
 /// `winget install`. After an error the window waits for a key, so that it can be read.
 fn install(tool: Tool) -> Option<Command> {
-    let mut order = Command::new("cmd.exe");
-    order.args(["/d", "/c"]).raw_arg(format!("\"\"{}\" install --id {} --exact --source winget || pause\"", winget()?.display(), package(tool)));
+    // (by its full path, so that no other cmd.exe can stand in)
+    let mut order = Command::new(PathBuf::from(std::env::var_os("SystemRoot")?).join(r"System32\cmd.exe"));
+    order.args(["/d", "/c"]).raw_arg(format!("\"\"{}\" install --id {} --exact --source winget || pause\"", winget()?.display(), package(tool)?));
     Some(order)
 }
 
@@ -235,16 +238,18 @@ fn install(tool: Tool) -> Option<Command> {
 /// folder of Store apps: what is called `claude.exe` there is the chat app.
 pub fn program(tool: Tool) -> Option<PathBuf> {
     let of = |variable: &str, rest: &str| Some(PathBuf::from(std::env::var_os(variable)?).join(rest));
-    let (name, own) = match tool {
-        Tool::Claude => ("claude", of("USERPROFILE", r".local\bin")),
-        Tool::Codex => ("codex", of("LOCALAPPDATA", r"Programs\OpenAI\Codex\bin")),
+    let name = tool.command();
+    let own = match tool {
+        Tool::Claude => of("USERPROFILE", r".local\bin"),
+        Tool::Codex => of("LOCALAPPDATA", r"Programs\OpenAI\Codex\bin"),
+        _ => None,
     };
     // This program's own PATH is from when it was started. A tool installed since then is only in the registry's.
     let path = [std::env::var_os("PATH").unwrap_or_default(), registry_path(HKEY_CURRENT_USER, w!("Environment")), registry_path(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"))];
     let store = |d: &PathBuf| d.to_string_lossy().trim_end_matches('\\').to_lowercase().ends_with(r"\microsoft\windowsapps");
     let folders = path.iter().flat_map(std::env::split_paths).chain(own).chain(of("APPDATA", "npm")).chain(of("LOCALAPPDATA", r"Microsoft\WinGet\Links"));
     let found = folders.filter(|d| d.is_absolute() && !store(d)).flat_map(|d| [d.join(format!("{name}.exe")), d.join(format!("{name}.cmd"))]).find(|p| p.is_file());
-    found.or_else(|| in_package(&of("LOCALAPPDATA", r"Microsoft\WinGet\Packages")?, package(tool), name))
+    found.or_else(|| in_package(&of("LOCALAPPDATA", r"Microsoft\WinGet\Packages")?, package(tool)?, name))
 }
 
 /// Where Windows allows no links, winget leaves a program in its package's folder, under the name it was published with.
@@ -272,7 +277,7 @@ fn state(tool: Tool, limits: &mut Option<Limits>) -> State {
     let Some(program) = program(tool) else { return State::Missing };
     let args: &[&str] = match tool {
         Tool::Claude => &["auth", "status"],
-        Tool::Codex => &["login", "status"],
+        _ => &["login", "status"],
     };
     let Some(mut run) = Running::start(Command::new(program).args(args)) else { return State::Unknown };
     let said = run.rest();
@@ -281,7 +286,7 @@ fn state(tool: Tool, limits: &mut Option<Limits>) -> State {
         Tool::Claude => claude_state(&said, limits),
         Tool::Codex if !good => State::SignedOut,
         Tool::Codex if said.contains("API key") => State::Key,
-        Tool::Codex => State::SignedIn,
+        _ => State::SignedIn,
     }
 }
 
@@ -332,7 +337,7 @@ fn ask_limits(tool: Tool, a: &mut [Account; 2], tell: &impl Fn([Account; 2]), no
             }
             read_notes(&mut a[i], notes);
         }
-        Tool::Codex => {
+        _ => {
             if let Some(limits) = codex_limits() {
                 a[i].learn(limits);
             }

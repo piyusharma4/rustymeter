@@ -3,9 +3,10 @@
 //! The way of a number, one module each:
 //!
 //! 1. [`scan`] finds the log files and reads only what is new in them.
-//! 2. [`claude`] and [`codex`] turn a log line into token counts, and see to it that a request logged twice is counted once.
+//! 2. A reader for each tool turns its logs into token counts, and sees to it that a request logged twice is counted once:
+//!    [`claude`], [`codex`], and [`copilot`], [`gemini`], [`cline`] and [`opencode`], which share [`whole`].
 //! 3. [`price`] turns tokens into dollars, or says it does not know the model.
-//! 4. [`report`] adds it up by day, project and model.
+//! 4. [`report`] adds it up by day, project, model and tool.
 //!
 //! Beside it: [`limits`] reads how much of a plan is used, [`settings`] keeps your choices and [`lang`] has the interface's words.
 //!
@@ -13,13 +14,18 @@
 //! parsing and never reaches a variable, a file or the screen. Nothing here opens a network connection.
 
 pub mod claude;
+pub mod cline;
 pub mod codex;
+pub mod copilot;
+pub mod gemini;
 pub mod lang;
 pub mod limits;
+pub mod opencode;
 pub mod price;
 pub mod report;
 pub mod scan;
 pub mod settings;
+pub mod whole;
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -29,13 +35,39 @@ use std::sync::Arc;
 pub enum Tool {
     Claude,
     Codex,
+    Copilot,
+    Gemini,
+    OpenCode,
+    Cline,
+    Kilo,
 }
 
 impl Tool {
+    pub const ALL: [Tool; 7] = [Tool::Claude, Tool::Codex, Tool::Copilot, Tool::Gemini, Tool::OpenCode, Tool::Cline, Tool::Kilo];
+
+
     pub fn name(self) -> &'static str {
         match self {
             Tool::Claude => "Claude Code",
             Tool::Codex => "Codex",
+            Tool::Copilot => "Copilot CLI",
+            Tool::Gemini => "Gemini CLI",
+            Tool::OpenCode => "OpenCode",
+            Tool::Cline => "Cline",
+            Tool::Kilo => "Kilo",
+        }
+    }
+
+    /// The program it is started with.
+    pub fn command(self) -> &'static str {
+        match self {
+            Tool::Claude => "claude",
+            Tool::Codex => "codex",
+            Tool::Copilot => "copilot",
+            Tool::Gemini => "gemini",
+            Tool::OpenCode => "opencode",
+            Tool::Cline => "cline",
+            Tool::Kilo => "kilo",
         }
     }
 }
@@ -87,6 +119,8 @@ pub struct Event {
     /// Served from the US only, which Anthropic sells at 1.1 times the price.
     pub us_only: bool,
     pub tokens: Tokens,
+    /// The cost in dollars by the tool's own account, for a model rustymeter has no price for.
+    pub own_cost: Option<f64>,
 }
 
 /// A folder the tool worked in.

@@ -51,7 +51,7 @@ pub fn draw(ui: &Ui, page: &Page) -> Result<()> {
         ui.text(l.t("Recent projects"), Area(PAD, y, INNER, 18.0), 12.0, true, Align::Left, p.second)?;
         y += 21.0;
         if projects.is_empty() {
-            ui.paragraph(l.t("Folders you use with Claude Code or Codex come here."), Area(PAD, y, INNER, 40.0), 11.5, p.third)?;
+            ui.paragraph(l.t("Folders you work in with an AI tool come here."), Area(PAD, y, INNER, 40.0), 11.5, p.third)?;
         }
     }
     for (i, project) in projects.iter().enumerate() {
