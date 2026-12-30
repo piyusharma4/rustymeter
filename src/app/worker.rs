@@ -6,10 +6,11 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, SystemTime};
 
 use rustymeter::price::Prices;
-use rustymeter::report::{Clock, report};
+use rustymeter::report::{Clock, recent, report};
 use rustymeter::scan::{Roots, Scanner};
 
 use super::Numbers;
+use super::accounts::TOOLS;
 
 pub enum Ask {
     /// Look at the logs now.
@@ -19,14 +20,17 @@ pub enum Ask {
 /// Whether the capsule or the panel is on the screen.
 static WATCHED: AtomicBool = AtomicBool::new(false);
 
+pub fn watched() -> bool {
+    WATCHED.load(Relaxed)
+}
+
 pub fn set_watched(on: bool) {
     WATCHED.store(on, Relaxed);
 }
 
 /// Your own prices: `%APPDATA%\rustymeter\prices.json`. The program reads it when it is there and never writes it.
 fn own_prices() -> Option<PathBuf> {
-    let folder = std::env::var_os("RUSTYFILES_CONFIG_DIR").or_else(|| std::env::var_os("APPDATA"))?;
-    Some(PathBuf::from(folder).join("rustymeter").join("prices.json"))
+    Some(rustymeter::settings::folder()?.join("prices.json"))
 }
 
 fn prices() -> (Prices, bool) {
@@ -53,10 +57,22 @@ pub fn start(tell: impl Fn(Numbers) + Send + 'static) -> Sender<Ask> {
                 let (prices, own_prices_failed) = prices();
                 let events = scanner.events();
                 let over = |days| report(&events, &prices, Clock::Local, now.0, days);
-                tell(Numbers { reports: [over(1), over(7), over(30)], files: scanner.files(), as_of: prices.as_of.clone(), own_prices_failed });
+                // Folders that are gone, or that only the log's folder name tells of, are no use to go back to.
+                let mut projects = recent(&events);
+                projects.retain(|p| std::path::Path::new(&p.path).is_dir());
+                projects.truncate(12);
+                tell(Numbers {
+                    reports: [over(1), over(7), over(30)],
+                    folders: TOOLS.into_iter().flat_map(|t| scanner.folders(t)).collect(),
+                    newest: TOOLS.into_iter().filter_map(|t| scanner.newest(t)).max(),
+                    projects,
+                    codex_limits: scanner.codex_limits(),
+                    as_of: prices.as_of.clone(),
+                    own_prices_failed,
+                });
             }
             // Behind a full-screen program nobody sees the numbers, so the logs rest too.
-            let pause = if WATCHED.load(Relaxed) { 15 } else { 300 };
+            let pause = if watched() { 15 } else { 300 };
             match asked.recv_timeout(Duration::from_secs(pause)) {
                 Ok(Ask::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,

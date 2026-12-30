@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::limits::Limits;
 use crate::{Event, Names, Project, Speed, Tool, claude, codex};
 
 /// Where the tools keep their logs.
@@ -55,6 +56,8 @@ pub struct Scanner {
     names: Names,
     /// Files that could not be opened or read the last time.
     pub failed: usize,
+    /// When each tool wrote its newest log, however long ago.
+    newest: HashMap<Tool, SystemTime>,
 }
 
 struct Found {
@@ -67,7 +70,7 @@ struct Found {
 impl Scanner {
     pub fn new(roots: Roots, days: u32) -> Scanner {
         // (two days more: the first day counts from its midnight, in whatever time zone)
-        Scanner { roots, keep: Duration::from_secs(u64::from(days + 2) * 86_400), files: BTreeMap::new(), names: Names::default(), failed: 0 }
+        Scanner { roots, keep: Duration::from_secs(u64::from(days + 2) * 86_400), files: BTreeMap::new(), names: Names::default(), failed: 0, newest: HashMap::new() }
     }
 
     /// Looks at the folders again. `true` when a file was read, so the numbers can have changed.
@@ -80,6 +83,11 @@ impl Scanner {
         for root in &self.roots.codex {
             find(&root.join("sessions"), Tool::Codex, &mut all);
             find(&root.join("archived_sessions"), Tool::Codex, &mut all);
+        }
+        self.newest.clear();
+        for f in &all {
+            let newest = self.newest.entry(f.tool).or_insert(f.modified);
+            *newest = f.modified.max(*newest);
         }
         let (recent, older): (Vec<_>, Vec<_>) = all.into_iter().partition(|f| f.modified >= since);
         self.failed = 0;
@@ -176,6 +184,25 @@ impl Scanner {
     fn configured_speed(&self, path: &Path) -> Speed {
         let home = self.roots.codex.iter().find(|r| path.starts_with(r));
         home.and_then(|h| fs::read_to_string(h.join("config.toml")).ok()).map_or(Speed::Standard, |c| codex::configured_speed(&c))
+    }
+
+    pub fn newest(&self, tool: Tool) -> Option<SystemTime> {
+        self.newest.get(&tool).copied()
+    }
+
+    /// The folders that are looked in for a tool's logs, and whether they exist.
+    pub fn folders(&self, tool: Tool) -> Vec<(PathBuf, bool)> {
+        let (roots, inside) = match tool {
+            Tool::Claude => (&self.roots.claude, "projects"),
+            Tool::Codex => (&self.roots.codex, "sessions"),
+        };
+        roots.iter().map(|r| r.join(inside)).map(|p| (p.is_dir(), p)).map(|(there, p)| (p, there)).collect()
+    }
+
+    /// What Codex said last about its plan.
+    pub fn codex_limits(&self) -> Option<Limits> {
+        let said = self.files.values().filter_map(|s| if let Log::Codex(l) = &s.log { l.limits.as_ref() } else { None });
+        said.max_by_key(|l| l.at).cloned()
     }
 
     pub fn files(&self) -> usize {

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
+use crate::limits::{Limits, Logged};
 use crate::{Event, Names, Project, Speed, Tokens, Tool, millis};
 
 #[derive(Deserialize)]
@@ -45,6 +46,9 @@ struct Payload<'a> {
     // token_count
     #[serde(default)]
     info: Option<Info>,
+    /// How much of the plan is used. A shape this version does not know must not cost the token count beside it.
+    #[serde(default)]
+    rate_limits: Option<serde_json::Value>,
     // thread_settings_applied
     #[serde(borrow, default)]
     thread_settings: Option<Settings<'a>>,
@@ -115,6 +119,8 @@ pub struct Log {
     model: Option<Arc<str>>,
     speed: Option<Speed>,
     total: Option<Count>,
+    /// The last word on the plan's limits.
+    pub limits: Option<Limits>,
 }
 
 pub(crate) fn speed(tier: &str) -> Speed {
@@ -167,6 +173,12 @@ impl Log {
                 }
             }
             (Some("event_msg"), Some("token_count")) => {
+                let at = line.timestamp.as_deref().and_then(millis);
+                if let Some(said) = p.rate_limits.filter(|r| !r.is_null())
+                    && let Some(limits) = at.and_then(|at| serde_json::from_value::<Logged>(said).ok()?.limits(at / 1000))
+                {
+                    self.limits = Some(limits);
+                }
                 let Some(info) = p.info else { return };
                 let before = self.total;
                 if info.total_token_usage.is_some() {
@@ -182,7 +194,7 @@ impl Log {
                 if count.tokens() == Tokens::default() {
                     return;
                 }
-                let Some(at) = line.timestamp.as_deref().and_then(millis) else {
+                let Some(at) = at else {
                     self.unread += 1;
                     return;
                 };
@@ -273,6 +285,14 @@ mod tests {
         let e = count(&[l]);
         assert_eq!(e.len(), 2);
         assert_eq!(e[1].tokens, Tokens { input: 200, output: 20, read: 300, ..Default::default() });
+    }
+
+    #[test]
+    fn the_plans_limits_are_kept_also_from_a_line_without_a_count() {
+        let said = |limits: &str| format!(r#"{{"timestamp":"2026-12-30T10:02:00.000Z","type":"event_msg","payload":{{"type":"token_count","info":null,"rate_limits":{limits}}}}}"#);
+        let good = said(r#"{"primary":{"used_percent":40,"window_minutes":300,"resets_at":1798900000}}"#);
+        let l = log(&[meta("a", ""), good, said("null"), said(r#"{"primary":"new shape"}"#)]);
+        assert_eq!((l.limits.unwrap().list[0].used, l.unread, l.records.len()), (40.0, 0, 0));
     }
 
     #[test]

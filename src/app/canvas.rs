@@ -13,6 +13,10 @@ use windows_numerics::Vector2;
 
 use super::look::Color;
 
+/// The program draws on one thread. Tests run on several and take turns with this.
+#[cfg(test)]
+pub static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub struct Canvas {
     target: ID2D1DCRenderTarget,
     write: IDWriteFactory,
@@ -159,6 +163,19 @@ impl Canvas {
         let layout = self.layout(text, s, a.2, a.3)?;
         unsafe { self.target.DrawTextLayout(Vector2 { X: a.0, Y: a.1 }, &layout, &self.brush(s.color)?, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
         Ok(())
+    }
+
+    /// Text over as many lines as it needs, from the area's top. The height it takes comes back.
+    pub fn paragraph(&self, text: &str, a: Area, s: &Style) -> Result<f32> {
+        let layout = self.layout(text, s, a.2, a.3)?;
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            self.target.DrawTextLayout(Vector2 { X: a.0, Y: a.1 }, &layout, &self.brush(s.color)?, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            layout.GetMetrics(&mut m)?;
+        }
+        Ok(m.height)
     }
 
     pub fn width(&self, text: &str, s: &Style) -> f32 {

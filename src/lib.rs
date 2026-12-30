@@ -7,14 +7,19 @@
 //! 3. [`price`] turns tokens into dollars, or says it does not know the model.
 //! 4. [`report`] adds it up by day, project and model.
 //!
+//! Beside it: [`limits`] reads how much of a plan is used, [`settings`] keeps your choices and [`lang`] has the interface's words.
+//!
 //! Logs hold prompts and code. The structs that read a line name only the fields below, so everything else is skipped while
 //! parsing and never reaches a variable, a file or the screen. Nothing here opens a network connection.
 
 pub mod claude;
 pub mod codex;
+pub mod lang;
+pub mod limits;
 pub mod price;
 pub mod report;
 pub mod scan;
+pub mod settings;
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -101,6 +106,10 @@ impl Project {
             key = key.to_lowercase();
         }
         Project { path: path.to_string(), key }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
     }
 
     pub fn key(&self) -> &str {

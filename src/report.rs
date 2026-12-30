@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{DateTime, Days, Local, NaiveDate, Utc};
 
 use crate::price::Prices;
-use crate::{Event, Tokens};
+use crate::{Event, Tokens, Tool};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sum {
@@ -88,6 +88,36 @@ pub fn report(events: &[Event], prices: &Prices, clock: Clock, today: NaiveDate,
         projects: rows(by_project.into_values().map(|(p, sum)| (project(p), sum))),
         models: rows(by_model),
     }
+}
+
+/// What a usual day costs: the mean of the days before today that had a cost. `None` with fewer than three of them.
+pub fn usual_day(month: &Report) -> Option<f64> {
+    let before: Vec<f64> = month.days.iter().skip(1).map(|d| d.sum.cost).filter(|c| *c > 0.0).collect();
+    (before.len() >= 3).then(|| before.iter().sum::<f64>() / before.len() as f64)
+}
+
+/// A folder the tools worked in, for going back to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recent {
+    pub name: String,
+    pub path: String,
+    /// The tool used there last, and when (milliseconds since 1970).
+    pub tool: Tool,
+    pub at: i64,
+}
+
+/// The folders of these requests, the latest first.
+pub fn recent(events: &[Event]) -> Vec<Recent> {
+    let mut last: HashMap<&str, &Event> = HashMap::new();
+    for e in events {
+        let known = last.entry(e.project.key()).or_insert(e);
+        if e.at > known.at {
+            *known = e;
+        }
+    }
+    let mut all: Vec<Recent> = last.into_values().map(|e| Recent { name: e.project.name(), path: e.project.path().into(), tool: e.tool, at: e.at }).collect();
+    all.sort_by(|a, b| b.at.cmp(&a.at).then(a.path.cmp(&b.path)));
+    all
 }
 
 fn rows(sums: impl IntoIterator<Item = (String, Sum)>) -> Vec<Row> {
@@ -189,5 +219,20 @@ mod tests {
         for (n, text) in [(0, "0"), (999, "999"), (1000, "1.0K"), (12_345, "12.3K"), (999_949, "999.9K"), (999_950, "1.00M"), (4_560_000, "4.56M"), (2_000_000_000, "2.00B")] {
             assert_eq!(short(n), text);
         }
+    }
+
+    #[test]
+    fn the_folders_come_back_with_the_latest_first() {
+        let at = |path: &str, tool: Tool, at: i64| Event { at, tool, project: std::sync::Arc::new(crate::Project::new(path)), model: "m".into(), speed: Default::default(), us_only: false, tokens: Tokens::default() };
+        let r = recent(&[at("C:\\a", Tool::Claude, 5), at("C:\\b", Tool::Claude, 7), at("c:/A/", Tool::Codex, 9)]);
+        assert_eq!(r.iter().map(|r| (r.path.as_str(), r.tool)).collect::<Vec<_>>(), [("c:/A/", Tool::Codex), ("C:\\b", Tool::Claude)]);
+    }
+
+    #[test]
+    fn a_usual_day_needs_a_few_days_and_leaves_today_out() {
+        let day = |cost| Row { name: String::new(), sum: Sum { cost, tokens: 1, unpriced: 0 } };
+        let month = |costs: &[f64]| Report { days: costs.iter().map(|c| day(*c)).collect(), ..Default::default() };
+        assert_eq!(usual_day(&month(&[99.0, 1.0, 0.0, 2.0, 3.0])), Some(2.0));
+        assert_eq!(usual_day(&month(&[99.0, 1.0, 2.0])), None);
     }
 }
